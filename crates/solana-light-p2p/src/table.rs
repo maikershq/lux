@@ -1,7 +1,7 @@
 //! Lock-free cluster peer topology table populated by Gossip CRDS or RPC bootstrap.
 
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::{
         Arc,
         atomic::{AtomicU16, AtomicU64, Ordering},
@@ -146,6 +146,9 @@ impl ClusterTable {
             .collect()
     }
 
+    /// Returns globally routable HTTP RPC endpoints advertised in Gossip, filtering out
+    /// loopback, RFC1918 private, link-local (e.g. cloud IMDS), CGNAT, and non-public IPs
+    /// to prevent SSRF when `--discover-rpcs` is enabled on public clusters.
     pub fn public_rpc_urls(&self) -> Vec<String> {
         let mut urls: Vec<String> = self
             .peers
@@ -153,6 +156,7 @@ impl ClusterTable {
             .filter_map(|r| {
                 r.contact
                     .socket(SocketKind::Rpc)
+                    .filter(|addr| is_public_ip(addr.ip()))
                     .map(|addr| format!("http://{addr}"))
             })
             .collect();
@@ -191,5 +195,30 @@ impl ClusterTable {
         let before = self.peers.len();
         self.peers.retain(|_, v| v.updated_at.elapsed() <= max_age);
         before.saturating_sub(self.peers.len())
+    }
+}
+
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            !v4.is_private()
+                && !v4.is_loopback()
+                && !v4.is_link_local()
+                && !v4.is_broadcast()
+                && !v4.is_documentation()
+                && !v4.is_unspecified()
+                && !v4.is_multicast()
+                && !(v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(mapped));
+            }
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && (v6.segments()[0] & 0xfe00) != 0xfc00
+                && (v6.segments()[0] & 0xffc0) != 0xfe80
+        }
     }
 }

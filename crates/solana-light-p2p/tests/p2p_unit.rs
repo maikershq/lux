@@ -96,7 +96,14 @@ async fn gossip_spy_completes_ping_pong_and_populates_cluster_table() {
         table.tpu_quic(&server_pk),
         Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8009))
     );
-    assert_eq!(table.public_rpc_urls(), vec!["http://127.0.0.1:8899"]);
+    assert_eq!(
+        table
+            .get(&server_pk)
+            .and_then(|c| c.socket(SocketKind::Rpc)),
+        Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8899))
+    );
+    // Loopback RPC sockets must not be exposed as auto-discovered public RPC endpoints.
+    assert!(table.public_rpc_urls().is_empty());
     assert_eq!(table.shred_version(), Some(4242));
 
     spy.shutdown();
@@ -189,4 +196,32 @@ async fn repair_client_handles_ping_challenge_and_recovers_block_entries() {
     assert_eq!(block.transactions().count(), 1);
 
     drop(server_task);
+}
+
+#[test]
+fn public_rpc_urls_filters_non_routable_and_ssrf_addresses() {
+    use std::net::Ipv6Addr;
+
+    let table = ClusterTable::new();
+    let cases: &[(IpAddr, u16)] = &[
+        (IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 7211),
+        (IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5)), 8899),
+        (IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)), 8899),
+        (IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)), 8899),
+        (IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)), 80),
+        (IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)), 8899),
+        (IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()), 8899),
+        (IpAddr::V6(Ipv6Addr::LOCALHOST), 8899),
+        (IpAddr::V4(Ipv4Addr::new(45, 134, 108, 222)), 8899),
+    ];
+    for &(ip, port) in cases {
+        let pk = Keypair::generate().pubkey();
+        let mut ci = ContactInfo::new(pk, 1, 50093, Version::default());
+        ci.set_socket(SocketKind::Rpc, SocketAddr::new(ip, port));
+        table.upsert_contact(ci);
+    }
+    assert_eq!(
+        table.public_rpc_urls(),
+        vec!["http://45.134.108.222:8899".to_string()]
+    );
 }
