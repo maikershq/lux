@@ -6,6 +6,7 @@ license.workspace = true
 description = "Zero-bloat Solana wire codecs, crypto primitives, Gossip CRDS, Repair, Merkle Shreds, and Ed25519 X.509 TLS generation"
 
 [dependencies]
+blst.workspace = true
 bs58.workspace = true
 ed25519-dalek.workspace = true
 rand.workspace = true

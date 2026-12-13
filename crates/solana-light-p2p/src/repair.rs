@@ -8,7 +8,7 @@ use std::{
 };
 
 use solana_light_wire::{
-    block_component::{BlockComponent, BlockMarker, decode_block_component},
+    block_component::{BlockComponent, BlockFinalizationCert, BlockMarker, decode_block_component},
     gossip::Pong,
     repair::{
         RepairProtocol, RepairRequestHeader, parse_repair_ping, parse_repair_response,
@@ -44,6 +44,8 @@ pub struct ReassembledBlock {
     pub bank_hash: Option<Hash>,
     /// Alpenglow `BlockFooterV1` validator user agent, if present.
     pub user_agent: Option<String>,
+    /// Alpenglow `BlockFooterV1` Votor BLS12-381 finalization certificate, if present.
+    pub final_cert: Option<BlockFinalizationCert>,
 }
 
 impl ReassembledBlock {
@@ -329,6 +331,7 @@ fn assemble_block(
     let mut parent_block_id = None;
     let mut bank_hash = None;
     let mut user_agent = None;
+    let mut final_cert = None;
 
     for shred in data_by_idx.values() {
         segment.extend_from_slice(&shred.payload);
@@ -351,6 +354,7 @@ fn assemble_block(
                 &mut parent_block_id,
                 &mut bank_hash,
                 &mut user_agent,
+                &mut final_cert,
             );
             segment.clear();
         }
@@ -363,6 +367,7 @@ fn assemble_block(
             &mut parent_block_id,
             &mut bank_hash,
             &mut user_agent,
+            &mut final_cert,
         );
     }
 
@@ -376,6 +381,7 @@ fn assemble_block(
         parent_block_id,
         bank_hash,
         user_agent,
+        final_cert,
     })
 }
 
@@ -386,6 +392,7 @@ fn apply_component(
     parent_block_id: &mut Option<Hash>,
     bank_hash: &mut Option<Hash>,
     user_agent: &mut Option<String>,
+    final_cert: &mut Option<BlockFinalizationCert>,
 ) {
     match component {
         BlockComponent::EntryBatch(mut batch) => entries.append(&mut batch),
@@ -400,6 +407,9 @@ fn apply_component(
         BlockComponent::Marker(BlockMarker::BlockFooter(f)) => {
             *bank_hash = Some(f.bank_hash);
             *user_agent = Some(f.user_agent);
+            if f.block_final_cert.is_some() {
+                *final_cert = f.block_final_cert;
+            }
         }
         BlockComponent::Marker(_) => {}
     }

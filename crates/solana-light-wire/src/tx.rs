@@ -3,8 +3,34 @@
 use crate::{
     WireResult,
     codec::{WireReader, WireWriter},
-    types::{Hash, Keypair, Pubkey, SYSTEM_PROGRAM_ID, Signature},
+    types::{Hash, Keypair, PACKET_DATA_SIZE, Pubkey, SYSTEM_PROGRAM_ID, Signature},
 };
+
+/// Maximum serialized size of a `SIMD-0296` / `SIMD-0385` Transaction V1 (`0x81`).
+pub const MAX_TX_SIZE_V1: usize = 4_096;
+
+/// Returns the protocol max wire byte size for `raw_tx_bytes` (`4096` for v1 `0x81`, `1232` for legacy/v0).
+pub fn max_tx_wire_size(raw_tx_bytes: &[u8]) -> usize {
+    if raw_tx_bytes.first() == Some(&0x81) {
+        MAX_TX_SIZE_V1
+    } else {
+        PACKET_DATA_SIZE
+    }
+}
+
+/// Native resource/fee header options for `SIMD-0385` Transaction V1 (`TransactionConfigMask`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TxV1Config {
+    /// Total priority fee in lamports (bits `[0, 1]`, 8-byte LE `u64`).
+    pub priority_fee_lamports: Option<u64>,
+    /// Compute unit limit (bit `[2]`, 4-byte LE `u32`). Defaults to `1_000` in `build_v1_system_transfer`
+    /// because SIMD-0385 assigns `0` CUs when bit 2 is unset.
+    pub compute_unit_limit: Option<u32>,
+    /// Requested loaded accounts data size limit in bytes (bit `[3]`, 4-byte LE `u32`).
+    pub loaded_accounts_data_size_limit: Option<u32>,
+    /// Requested heap size in bytes, 32 KiB..=256 KiB multiple of 1 KiB (bit `[4]`, 4-byte LE `u32`).
+    pub heap_size: Option<u32>,
+}
 
 /// Compiled instruction inside a Solana message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -269,4 +295,83 @@ pub fn build_system_transfer(
     tx.write_signature(&sig);
     tx.write_bytes(&msg_bytes);
     tx.into_bytes()
+}
+
+/// Builds and signs an Agave v4.5 / `SIMD-0385` Transaction V1 (`0x81`) native SOL transfer
+/// with inline `TransactionConfigMask` (priority fee / compute unit limit) and tail Ed25519 signature.
+pub fn build_v1_system_transfer(
+    payer: &Keypair,
+    recipient: &Pubkey,
+    lamports: u64,
+    recent_blockhash: Hash,
+    config: TxV1Config,
+) -> Vec<u8> {
+    let payer_pk = payer.pubkey();
+    let same_account = payer_pk == *recipient;
+    // SIMD-0385: unset bit 2 defaults CU limit to 0, so always set a safe CU limit for transfers.
+    let cu_limit = config.compute_unit_limit.unwrap_or(1_000);
+
+    let mut mask: u32 = 0b00100; // bit 2: compute_unit_limit
+    if config.priority_fee_lamports.is_some() {
+        mask |= 0b00011; // bits [0, 1]: priority_fee (both bits required)
+    }
+    if config.loaded_accounts_data_size_limit.is_some() {
+        mask |= 0b01000; // bit 3
+    }
+    if config.heap_size.is_some() {
+        mask |= 0b10000; // bit 4
+    }
+
+    let mut msg = WireWriter::with_capacity(224);
+    msg.write_u8(0x81); // VersionByte = 129 (SIMD-0385 Transaction V1)
+    msg.write_u8(1); // num_required_signatures
+    msg.write_u8(0); // num_readonly_signed_accounts
+    msg.write_u8(1); // num_readonly_unsigned_accounts (SystemProgram)
+    msg.write_u32(mask);
+    msg.write_hash(&recent_blockhash);
+    msg.write_u8(1); // num_instructions
+
+    if same_account {
+        msg.write_u8(2); // num_addresses
+        msg.write_pubkey(&payer_pk);
+        msg.write_pubkey(&SYSTEM_PROGRAM_ID);
+    } else {
+        msg.write_u8(3); // num_addresses
+        msg.write_pubkey(&payer_pk);
+        msg.write_pubkey(recipient);
+        msg.write_pubkey(&SYSTEM_PROGRAM_ID);
+    }
+
+    // ConfigValues in ascending bit order matching TransactionConfigMask.
+    if let Some(fee) = config.priority_fee_lamports {
+        msg.write_u64(fee);
+    }
+    msg.write_u32(cu_limit);
+    if let Some(loaded_limit) = config.loaded_accounts_data_size_limit {
+        msg.write_u32(loaded_limit);
+    }
+    if let Some(heap) = config.heap_size {
+        msg.write_u32(heap);
+    }
+
+    // InstructionHeader: (program_id_index: u8, num_accounts: u8, data_len: u16 LE).
+    let program_idx = if same_account { 1 } else { 2 };
+    let to_idx = if same_account { 0 } else { 1 };
+    msg.write_u8(program_idx);
+    msg.write_u8(2);
+    msg.write_u16(12);
+
+    // InstructionPayload: account indices followed by instruction data.
+    msg.write_u8(0);
+    msg.write_u8(to_idx);
+    msg.write_u32(2); // SystemInstruction::Transfer
+    msg.write_u64(lamports);
+
+    let msg_bytes = msg.into_bytes();
+    let sig = payer.sign(&msg_bytes);
+
+    let mut tx = Vec::with_capacity(msg_bytes.len() + 64);
+    tx.extend_from_slice(&msg_bytes);
+    tx.extend_from_slice(sig.as_bytes());
+    tx
 }

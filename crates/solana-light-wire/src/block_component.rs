@@ -21,18 +21,39 @@ pub struct UpdateParentV1 {
     pub new_parent_block_id: Hash,
 }
 
-/// Alpenglow `BlockFooterV1` marker metadata (bank hash, producer timestamp, validator user agent).
+/// Aggregated BLS12-381 signature and `solana-signer-store` rank bitmap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VotesAggregate {
+    pub signature_compressed: [u8; 96],
+    pub bitmap: Vec<u8>,
+}
+
+/// Alpenglow Votor block finalization certificate embedded inside `BlockFooterV1`.
+///
+/// - When `notar_aggregate` is `None`, `final_aggregate` is a Fast Finalization cert (`>= 80%` stake).
+/// - When `notar_aggregate` is `Some`, both `notar_aggregate` (`>= 60%`) and `final_aggregate` (`>= 60%`)
+///   form a Slow Finalization proof.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockFinalizationCert {
+    pub slot: u64,
+    pub block_id: Hash,
+    pub final_aggregate: VotesAggregate,
+    pub notar_aggregate: Option<VotesAggregate>,
+}
+
+/// Alpenglow `BlockFooterV1` marker metadata (bank hash, timestamp, user agent, finalization cert).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlockFooterV1 {
     pub bank_hash: Hash,
     pub producer_time_nanos: u64,
     pub user_agent: String,
+    pub block_final_cert: Option<BlockFinalizationCert>,
 }
 
 /// Parsed `VersionedBlockMarker` inside a `BlockComponent` whose `entry_count == 0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockMarker {
-    BlockFooter(BlockFooterV1),
+    BlockFooter(Box<BlockFooterV1>),
     BlockHeader(BlockHeaderV1),
     UpdateParent(UpdateParentV1),
     GenesisCertificate { slot: u64, block_id: Hash },
@@ -125,11 +146,17 @@ fn decode_versioned_marker(r: &mut WireReader<'_>) -> WireResult<BlockMarker> {
             let ua_len = usize::from(br.read_u8()?);
             let ua_bytes = br.read_bytes(ua_len)?;
             let user_agent = String::from_utf8_lossy(ua_bytes).into_owned();
-            Ok(BlockMarker::BlockFooter(BlockFooterV1 {
+            let block_final_cert = if br.remaining() >= 1 && br.read_u8()? == 1 {
+                Some(read_block_final_cert(&mut br)?)
+            } else {
+                None
+            };
+            Ok(BlockMarker::BlockFooter(Box::new(BlockFooterV1 {
                 bank_hash,
                 producer_time_nanos,
                 user_agent,
-            }))
+                block_final_cert,
+            })))
         }
         // BlockMarkerV1::BlockHeader(LengthPrefixed<VersionedBlockHeader>)
         1 => {
@@ -174,4 +201,31 @@ fn decode_versioned_marker(r: &mut WireReader<'_>) -> WireResult<BlockMarker> {
             variant: Some(variant),
         }),
     }
+}
+
+fn read_votes_aggregate(r: &mut WireReader<'_>) -> WireResult<VotesAggregate> {
+    let signature_compressed = r.read_array::<96>()?;
+    let bitmap_len = usize::from(r.read_u16()?);
+    let bitmap = r.read_bytes(bitmap_len)?.to_vec();
+    Ok(VotesAggregate {
+        signature_compressed,
+        bitmap,
+    })
+}
+
+fn read_block_final_cert(r: &mut WireReader<'_>) -> WireResult<BlockFinalizationCert> {
+    let slot = r.read_u64()?;
+    let block_id = r.read_hash()?;
+    let final_aggregate = read_votes_aggregate(r)?;
+    let notar_aggregate = if r.read_u8()? == 1 {
+        Some(read_votes_aggregate(r)?)
+    } else {
+        None
+    };
+    Ok(BlockFinalizationCert {
+        slot,
+        block_id,
+        final_aggregate,
+        notar_aggregate,
+    })
 }
