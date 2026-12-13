@@ -24,5 +24,6 @@ AI-agent browsing map for `solana-light`.
 
 | Document | Description |
 | --- | --- |
+| [Hardware requirements comparison](./01a27155f12f7e64-hardware-requirements-comparison.md) | Side-by-side hardware footprint of `solana-light` (measured live on Mainnet-Beta) versus Agave, Firedancer, Sig, Mithril, and thin RPC CLIs, with sizing tiers and trust trade-offs. |
 | [Solana light client landscape audit](./01a27139aa9a7f86-solana-light-client-landscape.md) | Dec 2026 X, GitHub, and SIMD audit of existing Solana light-client attempts and the six protocol/economic causes behind the gap. |
 | [Architecture decision log](./decisions.md) | Records key protocol, dependency, and architectural choices with supporting evidence, rejected alternatives, and reversal triggers. |
