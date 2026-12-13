@@ -7,7 +7,7 @@ pub use client::{HealthSnapshot, SolanaLightClient};
 pub use config::{ClusterPreset, LightClientConfig};
 pub use solana_light_p2p::{repair::ReassembledBlock, table::PeerSummary};
 pub use solana_light_read::{
-    AccountData, Commitment, DataSlice, ReadOptions, cache::ReadMetricsSnapshot,
+    AccountData, Commitment, DataSlice, ReadError, ReadOptions, cache::ReadMetricsSnapshot,
     router::EndpointSnapshot,
 };
 pub use solana_light_tpu::{schedule::LeaderTarget, writer::SendReport};

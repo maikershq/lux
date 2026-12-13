@@ -5,17 +5,17 @@ use std::{net::SocketAddr, time::Duration};
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, HeaderValue, StatusCode},
     routing::{get, post},
 };
 use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use solana_light_client::{
-    AccountData, Commitment, DataSlice, Pubkey, ReadOptions, SolanaLightClient,
-};
+use solana_light_client::{Commitment, DataSlice, Pubkey, ReadOptions, SolanaLightClient};
 use tokio::net::TcpListener;
 use tracing::info;
+
+use crate::rpc_proxy::{account_to_rpc_json, dispatch_rpc};
 
 #[derive(Deserialize)]
 pub struct AccountQuery {
@@ -144,169 +144,34 @@ async fn handle_send(
 async fn handle_json_rpc(
     State(client): State<SolanaLightClient>,
     Json(req): Json<Value>,
-) -> Json<Value> {
+) -> (StatusCode, HeaderMap, Json<Value>) {
     let id = req.get("id").cloned().unwrap_or(json!(1));
     let Some(method) = req.get("method").and_then(Value::as_str) else {
-        return rpc_err(id, -32600, "missing method");
+        return (
+            StatusCode::OK,
+            HeaderMap::new(),
+            rpc_err(id, -32600, "missing method"),
+        );
     };
     let params = req.get("params").cloned().unwrap_or_else(|| json!([]));
 
     match dispatch_rpc(&client, method, params).await {
-        Ok(result) => Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
-        Err((code, msg)) => rpc_err(id, code, msg),
-    }
-}
-
-async fn dispatch_rpc(
-    client: &SolanaLightClient,
-    method: &str,
-    params: Value,
-) -> Result<Value, (i64, String)> {
-    match method {
-        "getAccountInfo" => {
-            let pk_str = params
-                .get(0)
-                .and_then(Value::as_str)
-                .ok_or((-32602, "missing pubkey".into()))?;
-            let pk: Pubkey = pk_str
-                .parse()
-                .map_err(|e| (-32602, format!("invalid pubkey: {e}")))?;
-            let opts = parse_read_opts(params.get(1));
-            let (acc, slot) = client
-                .get_account(pk, opts)
-                .await
-                .map_err(|e| (-32000, e.to_string()))?;
-            Ok(json!({
-                "context": { "slot": slot },
-                "value": acc.as_ref().map(account_to_rpc_json),
-            }))
-        }
-        "getMultipleAccounts" => {
-            let arr = params
-                .get(0)
-                .and_then(Value::as_array)
-                .ok_or((-32602, "missing pubkey array".into()))?;
-            let mut pks = Vec::with_capacity(arr.len());
-            for v in arr {
-                let s = v
-                    .as_str()
-                    .ok_or((-32602, "pubkey entry must be string".into()))?;
-                pks.push(
-                    s.parse()
-                        .map_err(|e| (-32602, format!("invalid pubkey: {e}")))?,
-                );
+        Ok(result) => (
+            StatusCode::OK,
+            HeaderMap::new(),
+            Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
+        ),
+        Err(f) => {
+            let mut headers = HeaderMap::new();
+            if let Some(ms) = f.retry_after_ms {
+                let secs = ms.div_ceil(1000).max(1);
+                if let Ok(val) = HeaderValue::from_str(&secs.to_string()) {
+                    headers.insert("retry-after", val);
+                }
             }
-            let opts = parse_read_opts(params.get(1));
-            let (accs, slot) = client
-                .get_multiple_accounts(&pks, opts)
-                .await
-                .map_err(|e| (-32000, e.to_string()))?;
-            let vals: Vec<Value> = accs
-                .iter()
-                .map(|a| a.as_ref().map(account_to_rpc_json).unwrap_or(Value::Null))
-                .collect();
-            Ok(json!({ "context": { "slot": slot }, "value": vals }))
+            (f.http_status, headers, rpc_err(id, f.code, f.message))
         }
-        "getBalance" => {
-            let pk_str = params
-                .get(0)
-                .and_then(Value::as_str)
-                .ok_or((-32602, "missing pubkey".into()))?;
-            let pk: Pubkey = pk_str
-                .parse()
-                .map_err(|e| (-32602, format!("invalid pubkey: {e}")))?;
-            let commitment = parse_read_opts(params.get(1)).commitment;
-            let (lamports, slot) = client
-                .get_balance(pk, commitment)
-                .await
-                .map_err(|e| (-32000, e.to_string()))?;
-            Ok(json!({ "context": { "slot": slot }, "value": lamports }))
-        }
-        "getSlot" => {
-            let commitment = parse_read_opts(params.get(0)).commitment;
-            let slot = client
-                .get_slot(commitment)
-                .await
-                .map_err(|e| (-32000, e.to_string()))?;
-            Ok(json!(slot))
-        }
-        "getLatestBlockhash" => {
-            let commitment = parse_read_opts(params.get(0)).commitment;
-            let (bh, height, slot) = client
-                .get_latest_blockhash(commitment)
-                .await
-                .map_err(|e| (-32000, e.to_string()))?;
-            Ok(json!({
-                "context": { "slot": slot },
-                "value": { "blockhash": bh.to_string(), "lastValidBlockHeight": height }
-            }))
-        }
-        "sendTransaction" => {
-            let encoded = params
-                .get(0)
-                .and_then(Value::as_str)
-                .ok_or((-32602, "missing base64 transaction".into()))?;
-            let encoding = params
-                .get(1)
-                .and_then(|c| c.get("encoding"))
-                .and_then(Value::as_str)
-                .unwrap_or("base58");
-            let raw = if encoding == "base64" {
-                base64::engine::general_purpose::STANDARD
-                    .decode(encoded)
-                    .map_err(|e| (-32602, format!("invalid base64: {e}")))?
-            } else {
-                bs58::decode(encoded)
-                    .into_vec()
-                    .map_err(|e| (-32602, format!("invalid base58 tx: {e}")))?
-            };
-            let report = client
-                .send_transaction(&raw)
-                .await
-                .map_err(|e| (-32002, e.to_string()))?;
-            Ok(json!(report.signature.to_string()))
-        }
-        other => client
-            .raw_json_rpc(other, params)
-            .await
-            .map_err(|e| (-32000, e.to_string())),
     }
-}
-
-fn parse_read_opts(cfg: Option<&Value>) -> ReadOptions {
-    let Some(cfg) = cfg else {
-        return ReadOptions::default();
-    };
-    let commitment = match cfg.get("commitment").and_then(Value::as_str) {
-        Some("processed") => Commitment::Processed,
-        Some("finalized") => Commitment::Finalized,
-        _ => Commitment::Confirmed,
-    };
-    let data_slice = cfg.get("dataSlice").and_then(|s| {
-        Some(DataSlice {
-            offset: s.get("offset")?.as_u64()? as usize,
-            length: s.get("length")?.as_u64()? as usize,
-        })
-    });
-    let min_context_slot = cfg.get("minContextSlot").and_then(Value::as_u64);
-    ReadOptions {
-        commitment,
-        data_slice,
-        min_context_slot,
-        bypass_cache: false,
-    }
-}
-
-fn account_to_rpc_json(acc: &AccountData) -> Value {
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&acc.data);
-    json!({
-        "lamports": acc.lamports,
-        "owner": acc.owner.to_string(),
-        "executable": acc.executable,
-        "rentEpoch": acc.rent_epoch,
-        "space": acc.space,
-        "data": [b64, "base64"],
-    })
 }
 
 fn err_json(status: StatusCode, message: String) -> (StatusCode, Json<Value>) {
