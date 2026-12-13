@@ -1,0 +1,30 @@
+@startuml read-pipeline
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam defaultFontName sans-serif
+skinparam defaultFontSize 13
+
+participant "Caller(s)" as Caller
+participant "Slot-Aware\nLRU Cache" as Cache
+participant "Micro-Batch\nCoalescer" as Coal
+participant "EWMA Hedged\nRouter" as Router
+participant "RPC Pool\n(Configured + Gossip)" as Rpc
+participant "WS Invalidator\n(slot/account)" as Ws
+
+Caller -> Cache : get_account(pubkey, slice, min_slot)
+alt Cache hit (slot >= min_slot & fresh)
+  Cache --> Caller : Cached Account (sub-us)
+else Cache miss / stale
+  Cache -> Coal : enqueue(pubkey, slice)
+  note over Coal : Collect concurrent calls\n(2ms window or 100 keys)
+  Coal -> Router : getMultipleAccounts(batch, base64+zstd, dataSlice)
+  Router -> Rpc : Send to fastest healthy node\n(hedge on tail timeout)
+  Rpc --> Router : zstd-compressed response + context.slot
+  Router --> Coal : Decompressed accounts + slot
+  Coal -> Cache : upsert(pubkey, account, slot)
+  Coal --> Caller : Fan-out per-caller results
+end
+
+Ws -> Cache : slotSubscribe / accountSubscribe notification\n(evict or update hot keys)
+@enduml

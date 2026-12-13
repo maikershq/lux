@@ -1,0 +1,41 @@
+@startuml context
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam defaultFontName sans-serif
+skinparam defaultFontSize 13
+skinparam componentStyle rectangle
+
+actor "App / Agent / CLI" as User
+
+package "solana-light" {
+  component "CLI & Local HTTP/JSON-RPC Daemon\n(solana-light-cli)" as CLI
+  component "Unified Facade\n(solana-light-client)" as Client
+  component "Read-Optimized Engine\n(solana-light-read)" as Read
+  component "Direct Leader TPU Writer\n(solana-light-tpu)" as Tpu
+  component "P2P Gossip & Repair/Shred Plane\n(solana-light-p2p)" as P2p
+  component "Zero-Bloat Wire & Crypto\n(solana-light-wire)" as Wire
+}
+
+cloud "Solana Cluster" {
+  component "Gossip Entrypoints & Peers\n(UDP CRDS)" as Gossip
+  component "ServeRepair Peers\n(UDP Merkle Shreds)" as Repair
+  component "Current & Next K Leaders\n(QUIC TPU mTLS)" as Leaders
+  component "RPC & WS Endpoints\n(Configured + Gossip Public)" as Rpc
+}
+
+User --> CLI : CLI cmds / JSON-RPC / REST
+CLI --> Client : Rust API
+Client --> Read : Account/slot/blockhash reads
+Client --> Tpu : Signed tx writes
+Client --> P2p : Cluster topology + shreds
+Read ..> Wire
+Tpu ..> Wire
+P2p ..> Wire
+
+P2p --> Gossip : UDP Ping/Pong + CrdsFilter Pull
+P2p --> Repair : UDP Signed WindowIndex
+Read --> Rpc : HTTP/2 zstd batched RPC + WS
+Tpu --> Leaders : QUIC ALPN solana-tpu (Ed25519)
+Tpu ..> Rpc : 1x/epoch getLeaderSchedule + opt fallback
+@enduml
