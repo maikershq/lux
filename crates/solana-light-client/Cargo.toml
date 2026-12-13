@@ -1,0 +1,22 @@
+[package]
+name = "solana-light-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Unified super-light Solana client facade combining Gossip/Repair P2P, read-optimized caching/coalescing, and direct leader TPU QUIC writes"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+solana-light-p2p = { path = "../solana-light-p2p" }
+solana-light-read = { path = "../solana-light-read" }
+solana-light-tpu = { path = "../solana-light-tpu" }
+solana-light-wire = { path = "../solana-light-wire" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+axum = "0.8"
+base64.workspace = true
+zstd.workspace = true

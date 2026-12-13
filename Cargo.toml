@@ -5,6 +5,7 @@ members = [
     "crates/solana-light-p2p",
     "crates/solana-light-read",
     "crates/solana-light-tpu",
+    "crates/solana-light-client",
 ]
 
 [workspace.package]
