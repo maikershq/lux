@@ -1,14 +1,15 @@
 # solana-light
 
-![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange) ![Binary 6.10 MiB](https://img.shields.io/badge/release%20binary-6.10%20MiB-blue) ![License MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-lightgrey) ![Status Validated](https://img.shields.io/badge/status-live%20validated-brightgreen)
+![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange) ![Binary 6.20 MiB](https://img.shields.io/badge/release%20binary-6.20%20MiB-blue) ![License MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-lightgrey) ![Status Validated](https://img.shields.io/badge/status-mainnet%20validated-brightgreen)
 
 Super-light Solana client in Rust optimized for low-latency, low-bandwidth data reads, with native UDP Gossip + Repair/Shred capabilities and direct current-leader mTLS QUIC transaction writes.
 
 ## Why solana-light
 
-- **Zero Agave monolith bloat**: Pure Rust wire codecs (`solana-light-wire`, 57 crates) instead of pulling `solana-runtime`, `solana-ledger`, `solana-gossip`, `solana-client`, or `rocksdb`. Ships as a single **6.10 MiB** stripped release binary.
-- **Read-optimized data plane**: Micro-batch request coalescing (`getAccountInfo` -> `getMultipleAccounts`), automatic `base64+zstd` wire compression, zero-byte balance reads (`dataSlice {0, 0}`), slot-aware bounded LRU caching with WebSocket (`slotSubscribe`/`accountSubscribe`) invalidation, and EWMA latency-scored, circuit-broken, tail-hedged routing across configured and Gossip-discovered public RPC peers (with SSRF IP filtering).
-- **Native P2P control and shred plane**: Live UDP Gossip CRDS spy with automatic TCP `ip_echo` `shred_version` discovery (`ContactInfo` v2, `SnapshotHashes`, `tpu_quic`, `serve_repair`, and public RPC discovery — compatible with both Agave `3.0.x` and `4.x`/Alpenglow) plus UDP `serve_repair` Merkle shred fetching, Reed-Solomon FEC recovery, and PoH blockhash / `VersionedTransaction` decoding.
+- **Zero Agave monolith bloat**: Pure Rust wire codecs (`solana-light-wire`, 57 crates) instead of pulling `solana-runtime`, `solana-ledger`, `solana-gossip`, `solana-client`, or `rocksdb`. Ships as a single **6.20 MiB** stripped release binary supporting Legacy, v0, and `SIMD-0385` Transaction V1 (`0x81`, up to `4,096` bytes).
+- **Zero-provider Gossip Swarm (`--p2p-pool`) + Anti-Spoof Quorum (`--quorum N`)**: Optionally runs with zero hardcoded or paid RPC URLs by discovering open validator `rpc`/`rpc_pubsub` peers from UDP Gossip (SSRF-filtered to globally routable IPs), actively probing `getMultipleAccounts(base64+zstd)` capability and tip freshness (`<= 32` slots lag), load-spreading across healthy peers, and cross-verifying account state across `N` independent validators.
+- **Read-optimized data plane**: Micro-batch request coalescing (`getAccountInfo` -> `getMultipleAccounts`), automatic `base64+zstd` wire compression, zero-byte balance reads (`dataSlice {0, 0}`), slot-aware bounded LRU caching with WebSocket (`slotSubscribe`/`accountSubscribe`) invalidation, and EWMA latency-scored, circuit-broken, tail-hedged routing.
+- **Native P2P control and Alpenglow shred plane**: Live UDP Gossip CRDS spy with automatic TCP `ip_echo` `shred_version` discovery (`ContactInfo` v2, `SnapshotHashes`, `tpu_quic`, `serve_repair`, and public RPC discovery — Agave `3.0.x` and `4.x`/Alpenglow compatible) plus multi-peer striped UDP `serve_repair` Merkle shred fetching, Reed-Solomon FEC recovery, and Agave 4.x `BlockComponent` (`EntryBatch` + `BlockHeaderV1` + `BlockFooterV1` `bank_hash`/`user_agent`) decoding.
 - **Direct current-leader writes**: Pre-warmed mTLS QUIC (`quinn` + `rustls` RFC 8410 Ed25519 self-signed X.509 cert, ALPN `solana-tpu`) streaming transactions straight to the current and upcoming leaders (`tpu_quic`), with parallel leader-rotation fanout, optional staked `--identity` keypair support for SWQoS, and optional `tpu_forwards_quic` or RPC fallback.
 
 ## Measured Performance and Footprint
@@ -17,11 +18,11 @@ Measured on Apple Silicon (`arm64`, macOS `27.0.1`) against `solana-test-validat
 
 | Metric | Measured Value | Scope |
 | --- | --- | --- |
-| Release binary size | `6,398,352 bytes` (`6.10 MiB`) | `cargo build --release --bin solana-light` (`lto = "thin"`, `strip = "symbols"`) |
-| Live daemon RSS | `19.3 MiB` (UDP Gossip) / `36.6–50.1 MiB` (full proxy) | `solana-light serve` on Mainnet-Beta (`3,767` peers + WSS) and localnet |
+| Release binary size | `6,501,616 bytes` (`6.20 MiB`) | `cargo build --release --bin solana-light` (`lto = "thin"`, `strip = "symbols"`) |
+| Live Mainnet `--p2p-pool` daemon RSS | `24,992 KB` (`24.4 MiB`) | `3,770` Gossip peers + `5` probed open RPCs (`36.88 ms` fastest) + `4` live QUIC leader sessions + `--quorum 2` |
 | Pure UDP Mainnet-Beta Gossip | `1,009` peers in `5 s` (`3,769` in `10 s`) | Zero RPC calls (`--cluster mainnet --rpc "" --ws ""`) |
-| Pure UDP `ServeRepair` shreds | `96` shreds -> `65` entries -> exact PoH match | Zero RPC calls (`shreds <slot>` matched RPC `getBlock` `blockhash`) |
-| Direct mTLS QUIC transfer | Confirmed in `404 ms` | `used_rpc_fallback: false`, delivered to `tpu_quic` + `tpu_forwards_quic` |
+| Pure UDP Mainnet Alpenglow shreds | `832` shreds -> `522` entries -> `530` txs -> exact PoH match | Live Mainnet slot `481,166,326` (`--rpc "" --ws "" shreds`), matched `getBlock` `blockhash` + `parentSlot` + `BlockFooterV1` |
+| Direct mTLS QUIC transfer | Confirmed in `404 ms` | `used_rpc_fallback: false`, delivered to `tpu_quic` + `tpu_forwards_quic` (localnet Agave `3.0.15`) |
 | Cold coalesced read (12 concurrent accounts) | `4.52 ms`, `1` batch (`12.0` req/batch) | `solana-light bench` (12 accounts, `base64+zstd` `getMultipleAccounts`) |
 | Warm cached reads (200 iterations) | `0` RPC calls, `p50 = 0 us`, `p99 = 2 us` | `solana-light bench --iterations 200` (`94.34%` combined hit rate) |
 
@@ -69,6 +70,16 @@ cargo test --workspace
 # Pure UDP Gossip discovery on Mainnet-Beta (zero RPC calls, no API key)
 ./target/release/solana-light --cluster mainnet --rpc "" --ws "" gossip --wait-secs 5 --limit 10
 
+# Zero-provider Mainnet reads using probed Gossip validator RPC swarm + 2-validator anti-spoof quorum
+./target/release/solana-light --cluster mainnet --p2p-pool balance 11111111111111111111111111111111
+./target/release/solana-light --cluster mainnet --p2p-pool --quorum 2 account TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA --offset 0 --length 32
+
+# Zero-provider drop-in local JSON-RPC proxy + direct Mainnet leader QUIC writer
+./target/release/solana-light --cluster mainnet --p2p-pool --quorum 2 serve --bind 127.0.0.1:8890
+
+# Pure UDP zero-RPC Mainnet Alpenglow Merkle shred download + FEC + BlockComponent decode
+./target/release/solana-light --cluster mainnet --rpc "" --ws "" shreds <RECENT_SLOT> --timeout-secs 15
+
 # Inspect upcoming leaders and their resolved TPU QUIC sockets
 ./target/release/solana-light --cluster localnet leaders --fanout 4
 
@@ -92,7 +103,7 @@ cargo test --workspace
   --iterations 200
 ```
 
-Global flags support multiple `--rpc <URL>` endpoints (for EWMA tail hedging), `--ws <URL>`, `--gossip <HOST:PORT>`, `--no-gossip` (strict NAT/firewall mode), `--discover-rpcs` (adds globally routable Gossip RPC peers), `--identity <KEYPAIR_JSON>` (for staked SWQoS QUIC priority), `--fanout <N>`, and `--rpc-fallback`.
+Global flags support `--p2p-pool` (zero-provider Gossip RPC/WS swarm), `--quorum <N>` (multi-validator anti-spoof consensus), multiple `--rpc <URL>` endpoints (for EWMA load-spreading and tail hedging), `--ws <URL>`, `--gossip <HOST:PORT>`, `--no-gossip` (strict NAT/firewall mode), `--discover-rpcs`, `--identity <KEYPAIR_JSON>` (for staked SWQoS QUIC priority), `--fanout <N>`, and `--rpc-fallback`.
 
 ### Local HTTP and Drop-In JSON-RPC Proxy Daemon
 
@@ -149,7 +160,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - [Documentation Index](docs/index.md)
 - [Architecture and Protocol Spec](docs/specs/01a270f9d05b7bde-architecture-and-protocol.md) (with PlantUML system context, read pipeline, and leader write diagrams)
+- [Zero-Provider P2P Pool and Mainnet Shreds Spec](docs/specs/01a2715cd15c7328-zero-provider-p2p-pool-and-mainnet-shreds.md)
 - [Hardware Requirements vs Current Solana Clients](docs/01a27155f12f7e64-hardware-requirements-comparison.md)
 - [Bootstrap and Live Validation Story](docs/stories/01a270f9d05d7216-bootstrap-and-live-validation.md)
+- [Live Mainnet `--p2p-pool` and Alpenglow Shreds Validation Story](docs/stories/01a271683fd470b9-mainnet-p2p-pool-and-alpenglow-shreds.md)
 - [Solana Light Client Landscape Audit (Dec 2026)](docs/01a27139aa9a7f86-solana-light-client-landscape.md)
 - [Architecture Decision Log](docs/decisions.md)
