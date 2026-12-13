@@ -199,3 +199,132 @@ async fn hedged_router_routes_around_failed_and_slow_endpoints() {
     assert!(slot >= 99);
     assert!(fast_calls.load(Ordering::SeqCst) >= 1);
 }
+
+async fn spawn_custom_lamports_rpc(slot: u64, lamports: u64) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 65536];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let raw = String::from_utf8_lossy(&buf[..n]);
+                let Some((_, body)) = raw.split_once("\r\n\r\n") else {
+                    return;
+                };
+                let Ok(req): Result<Value, _> = serde_json::from_str(body) else {
+                    return;
+                };
+                let id = req.get("id").cloned().unwrap_or(json!(1));
+                let keys = req
+                    .pointer("/params/0")
+                    .and_then(Value::as_array)
+                    .map(|a| a.len())
+                    .unwrap_or(1);
+                let items: Vec<Value> = (0..keys)
+                    .map(|_| {
+                        json!({
+                            "lamports": lamports,
+                            "owner": "11111111111111111111111111111111",
+                            "executable": false,
+                            "rentEpoch": 0,
+                            "space": 0,
+                            "data": ["", "base64"]
+                        })
+                    })
+                    .collect();
+                let resp = json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": { "context": { "slot": slot }, "value": items }
+                });
+                let resp_str = resp.to_string();
+                let http = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_str.len(),
+                    resp_str
+                );
+                let _ = stream.write_all(http.as_bytes()).await;
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn probe_rpc_candidates_filters_stale_and_restricted_peers() {
+    use solana_light_read::discovery::{ProbeConfig, probe_rpc_candidates};
+
+    let (fast_fresh, _) = spawn_mock_rpc(Duration::ZERO, 500, false).await;
+    let (slow_fresh, _) = spawn_mock_rpc(Duration::from_millis(40), 498, false).await;
+    let (stale, _) = spawn_mock_rpc(Duration::ZERO, 400, false).await;
+    let (restricted, _) = spawn_mock_rpc(Duration::ZERO, 500, true).await;
+
+    let verified = probe_rpc_candidates(
+        &[
+            stale.clone(),
+            restricted.clone(),
+            slow_fresh.clone(),
+            fast_fresh.clone(),
+        ],
+        &ProbeConfig {
+            probe_timeout: Duration::from_secs(2),
+            max_concurrent: 8,
+            max_slot_lag: 32,
+        },
+    )
+    .await;
+
+    let urls: Vec<String> = verified.iter().map(|v| v.url.clone()).collect();
+    assert_eq!(urls, vec![fast_fresh, slow_fresh]);
+    assert!(verified[0].latency_ms <= verified[1].latency_ms);
+}
+
+#[tokio::test]
+async fn quorum_read_defeats_spoofed_peer_and_rejects_mismatch() {
+    use solana_light_read::ReadError;
+
+    let honest_a = spawn_custom_lamports_rpc(500, 1_500_000).await;
+    let honest_b = spawn_custom_lamports_rpc(502, 1_500_000).await;
+    let liar = spawn_custom_lamports_rpc(502, 999_999_999).await;
+
+    // 2 honest + 1 lying peer -> quorum 2 succeeds with honest value and highest agreeing slot.
+    let engine = ReadEngine::new(ReadConfig {
+        rpc_urls: vec![liar.clone(), honest_a.clone(), honest_b],
+        quorum: 2,
+        coalesce_window: Duration::from_millis(1),
+        ..ReadConfig::default()
+    })
+    .unwrap();
+    let key = Keypair::generate().pubkey();
+    let (acc, slot) = engine
+        .get_account(key, ReadOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(acc.unwrap().lamports, 1_500_000);
+    assert_eq!(slot, 502);
+
+    // 1 honest + 1 lying peer -> quorum 2 must reject with QuorumMismatch!
+    let split = ReadEngine::new(ReadConfig {
+        rpc_urls: vec![honest_a, liar],
+        quorum: 2,
+        coalesce_window: Duration::from_millis(1),
+        ..ReadConfig::default()
+    })
+    .unwrap();
+    let err = split
+        .get_account(key, ReadOptions::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ReadError::QuorumMismatch { required: 2, .. }));
+}

@@ -2,6 +2,7 @@
 
 pub mod cache;
 pub mod coalescer;
+pub mod discovery;
 pub mod engine;
 pub mod router;
 pub mod rpc_meta;
@@ -19,6 +20,10 @@ pub enum ReadError {
     Rpc { code: i64, message: String },
     #[error("no healthy rpc endpoints available")]
     NoHealthyEndpoints,
+    #[error("insufficient healthy endpoints for quorum: need {required}, available {available}")]
+    InsufficientQuorumPeers { required: usize, available: usize },
+    #[error("quorum mismatch across {respondents} endpoints (need {required} agreeing)")]
+    QuorumMismatch { required: usize, respondents: usize },
     #[error("decode error: {0}")]
     Decode(String),
     #[error("channel closed")]

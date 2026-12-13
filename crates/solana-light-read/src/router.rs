@@ -11,6 +11,7 @@ use std::{
 use reqwest::Client;
 use serde::Serialize;
 use serde_json::{Value, json};
+use tokio::task::JoinSet;
 use tracing::debug;
 
 use crate::{ReadError, ReadResult, cache::ReadMetrics};
@@ -18,6 +19,8 @@ use crate::{ReadError, ReadResult, cache::ReadMetrics};
 const EWMA_ALPHA: f64 = 0.25;
 const CIRCUIT_BREAKER_THRESHOLD: u32 = 3;
 const CIRCUIT_BREAKER_COOLDOWN: Duration = Duration::from_secs(15);
+const SPREAD_MAX_PEERS: usize = 4;
+const SPREAD_LATENCY_FACTOR: f64 = 1.5;
 
 #[derive(Clone, Debug)]
 struct EndpointState {
@@ -61,6 +64,7 @@ pub struct HedgedRpcRouter {
     http: Client,
     endpoints: Arc<RwLock<Vec<EndpointState>>>,
     next_id: Arc<AtomicU64>,
+    rr_counter: Arc<AtomicU64>,
     hedge_after: Duration,
     metrics: Arc<ReadMetrics>,
 }
@@ -90,6 +94,7 @@ impl HedgedRpcRouter {
             http,
             endpoints: Arc::new(RwLock::new(endpoints)),
             next_id: Arc::new(AtomicU64::new(1)),
+            rr_counter: Arc::new(AtomicU64::new(0)),
             hedge_after,
             metrics,
         })
@@ -103,6 +108,29 @@ impl HedgedRpcRouter {
                 eps.push(EndpointState::new(u.clone()));
             }
         }
+    }
+
+    /// Adds capability-probed endpoints seeded with their measured probe RTT (ms).
+    pub fn add_verified_endpoints(&self, peers: &[(String, f64)]) {
+        let mut eps = self.endpoints.write().expect("endpoints lock");
+        for (url, rtt_ms) in peers {
+            if url.is_empty() {
+                continue;
+            }
+            if let Some(existing) = eps.iter_mut().find(|e| e.url == *url) {
+                if existing.total_ok == 0 {
+                    existing.ewma_ms = *rtt_ms;
+                }
+            } else {
+                let mut state = EndpointState::new(url.clone());
+                state.ewma_ms = *rtt_ms;
+                eps.push(state);
+            }
+        }
+    }
+
+    pub fn endpoint_count(&self) -> usize {
+        self.endpoints.read().expect("endpoints lock").len()
     }
 
     pub fn endpoint_snapshots(&self) -> Vec<EndpointSnapshot> {
@@ -121,7 +149,7 @@ impl HedgedRpcRouter {
             .collect()
     }
 
-    fn ranked_urls(&self) -> Vec<String> {
+    fn ranked_urls(&self, spread: bool) -> Vec<String> {
         let now = Instant::now();
         let eps = self.endpoints.read().expect("endpoints lock");
         let mut healthy: Vec<&EndpointState> = eps.iter().filter(|e| e.is_healthy(now)).collect();
@@ -129,7 +157,20 @@ impl HedgedRpcRouter {
             healthy = eps.iter().collect();
         }
         healthy.sort_by(|a, b| a.ewma_ms.total_cmp(&b.ewma_ms));
-        healthy.into_iter().map(|e| e.url.clone()).collect()
+        let mut urls: Vec<String> = healthy.iter().map(|e| e.url.clone()).collect();
+        if spread && healthy.len() >= 2 {
+            let fastest = healthy[0].ewma_ms.max(1.0);
+            let pool = healthy
+                .iter()
+                .take(SPREAD_MAX_PEERS)
+                .take_while(|e| e.ewma_ms <= fastest * SPREAD_LATENCY_FACTOR)
+                .count();
+            if pool >= 2 {
+                let shift = (self.rr_counter.fetch_add(1, Ordering::Relaxed) as usize) % pool;
+                urls[..pool].rotate_left(shift);
+            }
+        }
+        urls
     }
 
     fn record_ok(&self, url: &str, elapsed: Duration) {
@@ -204,9 +245,9 @@ impl HedgedRpcRouter {
         Ok(parsed.get("result").cloned().unwrap_or(Value::Null))
     }
 
-    /// Executes a JSON-RPC call with EWMA routing, tail hedging, and automatic failover.
+    /// Executes a JSON-RPC call with EWMA load-spreading, tail hedging, and automatic failover.
     pub async fn call(&self, method: &str, params: Value) -> ReadResult<Value> {
-        let urls = self.ranked_urls();
+        let urls = self.ranked_urls(true);
         if urls.is_empty() {
             return Err(ReadError::NoHealthyEndpoints);
         }
@@ -268,5 +309,51 @@ impl HedgedRpcRouter {
             }
         }
         Err(last_err.unwrap_or(ReadError::NoHealthyEndpoints))
+    }
+
+    /// Dispatches the same JSON-RPC request concurrently to up to `target_peers` distinct healthy
+    /// endpoints for multi-peer quorum verification.
+    pub async fn call_many(
+        &self,
+        method: &str,
+        params: Value,
+        target_peers: usize,
+    ) -> ReadResult<Vec<(String, Value)>> {
+        let urls = self.ranked_urls(false);
+        if urls.is_empty() {
+            return Err(ReadError::NoHealthyEndpoints);
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let body = Arc::new(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }));
+
+        let mut join_set = JoinSet::new();
+        for url in urls.into_iter().take(target_peers.max(1)) {
+            let router = self.clone();
+            let body = body.clone();
+            join_set.spawn(async move {
+                let res = router.send_once(&url, &body).await;
+                (url, res)
+            });
+        }
+
+        let mut successes = Vec::new();
+        let mut last_err = None;
+        while let Some(joined) = join_set.join_next().await {
+            if let Ok((url, res)) = joined {
+                match res {
+                    Ok(v) => successes.push((url, v)),
+                    Err(e) => last_err = Some(e),
+                }
+            }
+        }
+        if successes.is_empty() {
+            return Err(last_err.unwrap_or(ReadError::NoHealthyEndpoints));
+        }
+        Ok(successes)
     }
 }

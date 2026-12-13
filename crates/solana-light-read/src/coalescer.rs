@@ -43,9 +43,17 @@ impl AccountCoalescer {
         cache: AccountCache,
         metrics: Arc<ReadMetrics>,
         window: Duration,
+        quorum: usize,
     ) -> Self {
         let (tx, rx) = mpsc::channel(2048);
-        tokio::spawn(run_coalescer(rx, router, cache, metrics, window));
+        tokio::spawn(run_coalescer(
+            rx,
+            router,
+            cache,
+            metrics,
+            window,
+            quorum.max(1),
+        ));
         Self { tx }
     }
 
@@ -73,6 +81,7 @@ async fn run_coalescer(
     cache: AccountCache,
     metrics: Arc<ReadMetrics>,
     window: Duration,
+    quorum: usize,
 ) {
     while let Some(first) = rx.recv().await {
         let mut batch = vec![first];
@@ -104,7 +113,7 @@ async fn run_coalescer(
             let cache = cache.clone();
             let metrics = metrics.clone();
             tokio::spawn(async move {
-                dispatch_group(router, cache, metrics, gk, reqs).await;
+                dispatch_group(router, cache, metrics, gk, reqs, quorum).await;
             });
         }
     }
@@ -116,6 +125,7 @@ async fn dispatch_group(
     metrics: Arc<ReadMetrics>,
     gk: BatchGroupKey,
     reqs: Vec<CoalesceReq>,
+    quorum: usize,
 ) {
     metrics
         .coalesced_requests
@@ -139,7 +149,7 @@ async fn dispatch_group(
         ..ReadOptions::default()
     };
 
-    match fetch_multiple_accounts_raw(&router, &unique_keys, opts).await {
+    match fetch_multiple_accounts_raw(&router, &unique_keys, opts, quorum).await {
         Ok((accounts, slot)) => {
             for (pk, acc) in unique_keys.iter().zip(accounts.iter()) {
                 cache.upsert(
@@ -158,19 +168,46 @@ async fn dispatch_group(
             }
         }
         Err(err) => {
-            let msg = err.to_string();
             for req in reqs {
-                let _ = req.reply.send(Err(ReadError::Decode(msg.clone())));
+                let _ = req.reply.send(Err(clone_read_err(&err)));
             }
         }
     }
 }
 
-/// Executes a compressed (`base64+zstd`) `getMultipleAccounts` RPC call with optional `dataSlice`.
+fn clone_read_err(err: &ReadError) -> ReadError {
+    match err {
+        ReadError::Rpc { code, message } => ReadError::Rpc {
+            code: *code,
+            message: message.clone(),
+        },
+        ReadError::NoHealthyEndpoints => ReadError::NoHealthyEndpoints,
+        ReadError::InsufficientQuorumPeers {
+            required,
+            available,
+        } => ReadError::InsufficientQuorumPeers {
+            required: *required,
+            available: *available,
+        },
+        ReadError::QuorumMismatch {
+            required,
+            respondents,
+        } => ReadError::QuorumMismatch {
+            required: *required,
+            respondents: *respondents,
+        },
+        ReadError::Closed => ReadError::Closed,
+        other => ReadError::Decode(other.to_string()),
+    }
+}
+
+/// Executes a compressed (`base64+zstd`) `getMultipleAccounts` RPC call with optional `dataSlice`
+/// and optional multi-endpoint anti-spoof quorum verification (`quorum >= 2`).
 pub async fn fetch_multiple_accounts_raw(
     router: &HedgedRpcRouter,
     pubkeys: &[Pubkey],
     opts: ReadOptions,
+    quorum: usize,
 ) -> ReadResult<(Vec<Option<AccountData>>, u64)> {
     if pubkeys.is_empty() {
         return Ok((Vec::new(), 0));
@@ -187,9 +224,65 @@ pub async fn fetch_multiple_accounts_raw(
         cfg["minContextSlot"] = json!(min_slot);
     }
 
-    let res = router
-        .call("getMultipleAccounts", json!([keys_json, cfg]))
+    if quorum <= 1 {
+        let res = router
+            .call("getMultipleAccounts", json!([keys_json, cfg]))
+            .await?;
+        return decode_multiple_accounts_response(&res, pubkeys.len());
+    }
+
+    let target = quorum.saturating_add(1);
+    let responses = router
+        .call_many("getMultipleAccounts", json!([keys_json, cfg]), target)
         .await?;
+    let mut decoded_batches = Vec::with_capacity(responses.len());
+    for (_, val) in responses {
+        if let Ok(parsed) = decode_multiple_accounts_response(&val, pubkeys.len()) {
+            decoded_batches.push(parsed);
+        }
+    }
+    let respondents = decoded_batches.len();
+    if respondents < quorum {
+        return Err(ReadError::InsufficientQuorumPeers {
+            required: quorum,
+            available: respondents,
+        });
+    }
+
+    // Group responses by normalized account state (ignoring rent_epoch drift across slots).
+    type NormKey = Vec<Option<(u64, Pubkey, bool, Vec<u8>)>>;
+    let mut tally: HashMap<NormKey, (usize, u64, Vec<Option<AccountData>>)> = HashMap::new();
+    for (accs, slot) in decoded_batches {
+        let key: NormKey = accs
+            .iter()
+            .map(|a| {
+                a.as_ref()
+                    .map(|x| (x.lamports, x.owner, x.executable, x.data.clone()))
+            })
+            .collect();
+        let entry = tally.entry(key).or_insert_with(|| (0, slot, accs.clone()));
+        entry.0 += 1;
+        if slot > entry.1 {
+            entry.1 = slot;
+            entry.2 = accs;
+        }
+    }
+
+    tally
+        .into_values()
+        .filter(|(count, _, _)| *count >= quorum)
+        .max_by_key(|(count, slot, _)| (*count, *slot))
+        .map(|(_, slot, accs)| (accs, slot))
+        .ok_or(ReadError::QuorumMismatch {
+            required: quorum,
+            respondents,
+        })
+}
+
+fn decode_multiple_accounts_response(
+    res: &Value,
+    expected_len: usize,
+) -> ReadResult<(Vec<Option<AccountData>>, u64)> {
     let slot = res
         .pointer("/context/slot")
         .and_then(Value::as_u64)
@@ -198,10 +291,9 @@ pub async fn fetch_multiple_accounts_raw(
         .get("value")
         .and_then(Value::as_array)
         .ok_or_else(|| ReadError::Decode("missing getMultipleAccounts value array".into()))?;
-    if values.len() != pubkeys.len() {
+    if values.len() != expected_len {
         return Err(ReadError::Decode(format!(
-            "expected {} account entries, got {}",
-            pubkeys.len(),
+            "expected {expected_len} account entries, got {}",
             values.len()
         )));
     }

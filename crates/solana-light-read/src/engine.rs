@@ -35,6 +35,8 @@ pub struct ReadConfig {
     pub hedge_after: Duration,
     pub blockhash_ttl: Duration,
     pub default_commitment: Commitment,
+    /// Number of agreeing independent RPC endpoints required for account reads (`1` = hedged single, `>=2` = anti-spoof quorum).
+    pub quorum: usize,
 }
 
 impl Default for ReadConfig {
@@ -49,6 +51,7 @@ impl Default for ReadConfig {
             hedge_after: Duration::from_millis(35),
             blockhash_ttl: Duration::from_secs(2),
             default_commitment: Commitment::Confirmed,
+            quorum: 1,
         }
     }
 }
@@ -67,7 +70,9 @@ pub struct ReadEngine {
     router: HedgedRpcRouter,
     cache: AccountCache,
     coalescer: AccountCoalescer,
-    ws: Option<WsInvalidator>,
+    ws: Arc<RwLock<Option<WsInvalidator>>>,
+    default_commitment: Commitment,
+    quorum: usize,
     current_slot: Arc<AtomicU64>,
     blockhash_cache: Arc<RwLock<Option<CachedBlockhash>>>,
     blockhash_ttl: Duration,
@@ -76,6 +81,7 @@ pub struct ReadEngine {
 
 impl ReadEngine {
     pub fn new(config: ReadConfig) -> ReadResult<Self> {
+        let quorum = config.quorum.max(1);
         let metrics = Arc::new(ReadMetrics::default());
         let router = HedgedRpcRouter::new(
             config.rpc_urls,
@@ -89,6 +95,7 @@ impl ReadEngine {
             cache.clone(),
             metrics.clone(),
             config.coalesce_window,
+            quorum,
         );
         let current_slot = Arc::new(AtomicU64::new(0));
         let ws = config.ws_url.map(|url| {
@@ -105,7 +112,9 @@ impl ReadEngine {
             router,
             cache,
             coalescer,
-            ws,
+            ws: Arc::new(RwLock::new(ws)),
+            default_commitment: config.default_commitment,
+            quorum,
             current_slot,
             blockhash_cache: Arc::new(RwLock::new(None)),
             blockhash_ttl: config.blockhash_ttl,
@@ -117,8 +126,38 @@ impl ReadEngine {
         self.router.add_endpoints(urls);
     }
 
+    pub fn add_verified_rpc_endpoints(&self, peers: &[(String, f64)]) {
+        self.router.add_verified_endpoints(peers);
+    }
+
+    pub fn endpoint_count(&self) -> usize {
+        self.router.endpoint_count()
+    }
+
+    pub const fn quorum(&self) -> usize {
+        self.quorum
+    }
+
+    pub fn has_ws(&self) -> bool {
+        self.ws.read().expect("ws lock").is_some()
+    }
+
+    /// Dynamically attaches a WebSocket PubSub invalidator (e.g. discovered from Gossip in `--p2p-pool` mode).
+    pub fn attach_ws(&self, ws_url: String) {
+        let mut guard = self.ws.write().expect("ws lock");
+        if guard.is_none() && !ws_url.is_empty() {
+            *guard = Some(WsInvalidator::spawn(
+                ws_url,
+                self.default_commitment,
+                self.cache.clone(),
+                self.current_slot.clone(),
+                self.metrics.clone(),
+            ));
+        }
+    }
+
     pub fn watch_account(&self, pubkey: Pubkey) {
-        if let Some(ws) = &self.ws {
+        if let Some(ws) = self.ws.read().expect("ws lock").as_ref() {
             ws.watch_account(pubkey);
         }
     }
@@ -187,7 +226,7 @@ impl ReadEngine {
         for chunk in misses.chunks(MAX_MULTIPLE_ACCOUNTS_BATCH) {
             let chunk_keys: Vec<Pubkey> = chunk.iter().map(|&(_, pk)| pk).collect();
             let (fetched, slot) =
-                fetch_multiple_accounts_raw(&self.router, &chunk_keys, opts).await?;
+                fetch_multiple_accounts_raw(&self.router, &chunk_keys, opts, self.quorum).await?;
             max_slot = max_slot.max(slot);
             self.current_slot.fetch_max(slot, Ordering::Relaxed);
             for ((orig_idx, pk), acc) in chunk.iter().zip(fetched) {
@@ -227,9 +266,7 @@ impl ReadEngine {
 
     pub async fn get_slot(&self, commitment: Commitment) -> ReadResult<u64> {
         let ws_slot = self.current_slot.load(Ordering::Relaxed);
-        if self.ws.is_some()
-            && ws_slot > 0
-            && self.metrics.ws_slot_updates.load(Ordering::Relaxed) > 0
+        if self.has_ws() && ws_slot > 0 && self.metrics.ws_slot_updates.load(Ordering::Relaxed) > 0
         {
             return Ok(ws_slot);
         }
@@ -351,7 +388,7 @@ impl ReadEngine {
     }
 
     pub fn shutdown(&self) {
-        if let Some(ws) = &self.ws {
+        if let Some(ws) = self.ws.read().expect("ws lock").as_ref() {
             ws.shutdown();
         }
     }
