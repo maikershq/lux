@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use solana_light_p2p::table::ClusterTable;
 use solana_light_read::{Commitment, engine::ReadEngine};
 use solana_light_wire::{
-    tx::decode_versioned_tx,
-    types::{Keypair, PACKET_DATA_SIZE, Signature},
+    tx::{decode_versioned_tx, max_tx_wire_size},
+    types::{Keypair, Signature},
 };
 use tracing::debug;
 
@@ -35,6 +35,9 @@ pub struct TpuConfig {
     pub rpc_fallback: bool,
     pub connect_timeout: Duration,
     pub send_timeout: Duration,
+    /// Interval between `getSignatureStatuses` confirmation polls (150 ms tuned for Alpenglow finality).
+    pub confirm_poll_interval: Duration,
+    /// Interval between leader-rotation QUIC re-sends.
     pub retry_interval: Duration,
 }
 
@@ -47,6 +50,7 @@ impl Default for TpuConfig {
             rpc_fallback: false,
             connect_timeout: Duration::from_secs(2),
             send_timeout: Duration::from_secs(2),
+            confirm_poll_interval: Duration::from_millis(150),
             retry_interval: Duration::from_millis(400),
         }
     }
@@ -158,7 +162,7 @@ impl LeaderWriter {
 
     /// Dispatches a signed transaction directly to the current and upcoming leaders over mTLS QUIC.
     pub async fn send_transaction(&self, raw_tx_bytes: &[u8]) -> TpuResult<SendReport> {
-        if raw_tx_bytes.len() > PACKET_DATA_SIZE {
+        if raw_tx_bytes.len() > max_tx_wire_size(raw_tx_bytes) {
             return Err(TpuError::TxTooLarge(raw_tx_bytes.len()));
         }
         let parsed = decode_versioned_tx(raw_tx_bytes)?;
@@ -235,6 +239,7 @@ impl LeaderWriter {
         let start = Instant::now();
         let deadline = start + timeout;
         let mut last_report = self.send_transaction(raw_tx_bytes).await?;
+        let mut last_send = Instant::now();
         let sig = last_report.signature;
 
         while Instant::now() < deadline {
@@ -254,12 +259,15 @@ impl LeaderWriter {
                     return Ok(last_report);
                 }
             }
-            tokio::time::sleep(self.config.retry_interval).await;
-            if let Ok(rep) = self.send_transaction(raw_tx_bytes).await {
-                if !rep.quic_delivered.is_empty() {
-                    last_report.quic_delivered = rep.quic_delivered;
+            tokio::time::sleep(self.config.confirm_poll_interval).await;
+            if last_send.elapsed() >= self.config.retry_interval {
+                if let Ok(rep) = self.send_transaction(raw_tx_bytes).await {
+                    if !rep.quic_delivered.is_empty() {
+                        last_report.quic_delivered = rep.quic_delivered;
+                    }
+                    last_report.used_rpc_fallback |= rep.used_rpc_fallback;
                 }
-                last_report.used_rpc_fallback |= rep.used_rpc_fallback;
+                last_send = Instant::now();
             }
         }
         Err(TpuError::ConfirmationTimeout(sig.to_string()))
