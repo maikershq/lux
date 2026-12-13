@@ -4,7 +4,10 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use solana_light_wire::types::{Pubkey, Signature};
+use solana_light_wire::{
+    bls::BlsValidatorEntry,
+    types::{Pubkey, Signature},
+};
 
 use crate::{Commitment, ReadError, ReadResult, router::HedgedRpcRouter};
 
@@ -119,16 +122,90 @@ pub async fn fetch_cluster_nodes(router: &HedgedRpcRouter) -> ReadResult<Vec<Rpc
     Ok(out)
 }
 
+/// Agave v4.5 `getVatActiveSetRankMap` response containing epoch validator BLS12-381 keys & stakes.
+#[derive(Clone, Debug)]
+pub struct VatActiveSetRankMap {
+    pub epoch: u64,
+    pub total_stake: u64,
+    pub validators: Vec<BlsValidatorEntry>,
+}
+
+pub async fn fetch_vat_active_set_rank_map(
+    router: &HedgedRpcRouter,
+    slot: u64,
+) -> ReadResult<VatActiveSetRankMap> {
+    let res = router.call("getVatActiveSetRankMap", json!([slot])).await?;
+    let val = res
+        .get("value")
+        .filter(|v| !v.is_null())
+        .ok_or_else(|| ReadError::Decode(format!("no VAT rank map for slot {slot}")))?;
+    let epoch = val
+        .get("epoch")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| ReadError::Decode("missing rank map epoch".into()))?;
+    let total_stake = val
+        .get("totalStake")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| ReadError::Decode("missing rank map totalStake".into()))?;
+    let arr = val
+        .get("validators")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ReadError::Decode("missing rank map validators".into()))?;
+
+    let mut validators = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(rank) = item.get("rank").and_then(Value::as_u64) else {
+            continue;
+        };
+        let Some(stake) = item.get("stake").and_then(Value::as_u64) else {
+            continue;
+        };
+        let Some(bls_b58) = item.get("blsPubkeyCompressed").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(raw) = bs58::decode(bls_b58).into_vec() else {
+            continue;
+        };
+        let Ok(bls_pubkey_compressed): Result<[u8; 48], _> = raw.try_into() else {
+            continue;
+        };
+        validators.push(BlsValidatorEntry {
+            rank: rank as usize,
+            stake,
+            bls_pubkey_compressed,
+        });
+    }
+    Ok(VatActiveSetRankMap {
+        epoch,
+        total_stake,
+        validators,
+    })
+}
+
 pub async fn fetch_signature_statuses(
     router: &HedgedRpcRouter,
     signatures: &[Signature],
 ) -> ReadResult<Vec<Option<Value>>> {
+    fetch_signature_statuses_with_options(router, signatures, None, None).await
+}
+
+/// Agave v4.4+ `getSignatureStatuses` supporting optional `commitment` and `minContextSlot`.
+pub async fn fetch_signature_statuses_with_options(
+    router: &HedgedRpcRouter,
+    signatures: &[Signature],
+    commitment: Option<Commitment>,
+    min_context_slot: Option<u64>,
+) -> ReadResult<Vec<Option<Value>>> {
     let sigs: Vec<String> = signatures.iter().map(ToString::to_string).collect();
+    let mut cfg = json!({ "searchTransactionHistory": true });
+    if let Some(c) = commitment {
+        cfg["commitment"] = json!(c.as_str());
+    }
+    if let Some(slot) = min_context_slot {
+        cfg["minContextSlot"] = json!(slot);
+    }
     let val = router
-        .call(
-            "getSignatureStatuses",
-            json!([sigs, { "searchTransactionHistory": true }]),
-        )
+        .call("getSignatureStatuses", json!([sigs, cfg]))
         .await?;
     let arr = val
         .get("value")

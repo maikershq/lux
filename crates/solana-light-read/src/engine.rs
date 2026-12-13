@@ -12,7 +12,7 @@ use std::{
 use serde_json::{Value, json};
 use solana_light_wire::types::{Hash, Pubkey, Signature};
 
-pub use crate::rpc_meta::{EpochInfo, RpcClusterNode};
+pub use crate::rpc_meta::{EpochInfo, RpcClusterNode, VatActiveSetRankMap};
 use crate::{
     AccountData, Commitment, DataSlice, ReadError, ReadOptions, ReadResult,
     cache::{AccountCache, CacheKey, ReadMetrics, ReadMetricsSnapshot},
@@ -20,6 +20,7 @@ use crate::{
     router::{EndpointSnapshot, HedgedRpcRouter},
     rpc_meta::{
         fetch_cluster_nodes, fetch_epoch_info, fetch_leader_schedule, fetch_signature_statuses,
+        fetch_signature_statuses_with_options, fetch_vat_active_set_rank_map,
     },
     ws::WsInvalidator,
 };
@@ -346,6 +347,25 @@ impl ReadEngine {
         signatures: &[Signature],
     ) -> ReadResult<Vec<Option<Value>>> {
         fetch_signature_statuses(&self.router, signatures).await
+    }
+
+    pub async fn get_signature_statuses_with_options(
+        &self,
+        signatures: &[Signature],
+        commitment: Option<Commitment>,
+        min_context_slot: Option<u64>,
+    ) -> ReadResult<Vec<Option<Value>>> {
+        fetch_signature_statuses_with_options(
+            &self.router,
+            signatures,
+            commitment,
+            min_context_slot,
+        )
+        .await
+    }
+
+    pub async fn get_vat_active_set_rank_map(&self, slot: u64) -> ReadResult<VatActiveSetRankMap> {
+        fetch_vat_active_set_rank_map(&self.router, slot).await
     }
 
     pub async fn raw_json_rpc(&self, method: &str, params: Value) -> ReadResult<Value> {

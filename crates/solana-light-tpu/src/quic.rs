@@ -17,7 +17,8 @@ use rustls::{
 };
 use solana_light_wire::{
     tls::{ALPN_TPU_PROTOCOL_ID, generate_ed25519_tls_cert, quic_server_name},
-    types::{Keypair, PACKET_DATA_SIZE, Pubkey},
+    tx::max_tx_wire_size,
+    types::{Keypair, Pubkey},
 };
 use tracing::{debug, trace};
 
@@ -130,12 +131,7 @@ impl QuicTpuPool {
 
     /// Sends one serialized Solana transaction over a unidirectional QUIC stream to `addr`.
     pub async fn send_raw_tx(&self, addr: SocketAddr, tx_bytes: &[u8]) -> TpuResult<()> {
-        let max_len = if tx_bytes.first() == Some(&0x81) {
-            4096 // SIMD-0296 / SIMD-0385 Transaction V1 max size
-        } else {
-            PACKET_DATA_SIZE
-        };
-        if tx_bytes.len() > max_len {
+        if tx_bytes.len() > max_tx_wire_size(tx_bytes) {
             return Err(TpuError::TxTooLarge(tx_bytes.len()));
         }
         // Try cached connection first; reconnect once if the peer closed an idle session.
