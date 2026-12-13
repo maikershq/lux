@@ -1,0 +1,50 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam defaultFontName "Helvetica"
+skinparam defaultFontSize 12
+skinparam ArrowColor #334155
+skinparam BoxBorderColor #94A3B8
+
+actor "App / CLI / SDK" as Caller
+participant "SolanaLightClient\n(--p2p-pool --quorum N)" as Client
+participant "GossipSpy\n(UDP CRDS)" as Gossip
+participant "RpcPoolProber\n(Capability + Tip Filter)" as Prober
+participant "HedgedRpcRouter\n(Spread + Quorum)" as Router
+collections "Open Gossip Validators\n(Public RPC / WS)" as Peers
+collections "ServeRepair Peers\n(UDP Merkle Shreds)" as Repair
+
+Caller -> Client : connect(p2p_pool=true, quorum=N)
+Client -> Gossip : start UDP CRDS spy (0 paid RPC URLs)
+Gossip --> Client : 3,700+ ContactInfo (tpu_quic, serve_repair, rpc, rpc_pubsub)
+
+loop bootstrap + every 20s refresh
+  Client -> Prober : probe SSRF-filtered public rpc + rpc_pubsub
+  Prober -> Peers : getMultipleAccounts(base64+zstd) + TCP WS check
+  Peers --> Prober : context.slot + RTT (reject restricted / stale > 32 slots)
+  Prober --> Router : seed healthy peers sorted by RTT + attach WS
+end
+
+Caller -> Client : get_account / get_multiple_accounts
+alt quorum == 1 (default)
+  Client -> Router : EWMA load-spread + tail hedge across top healthy peers
+  Router -> Peers : base64+zstd getMultipleAccounts
+  Peers --> Router : accounts + slot
+else quorum >= 2 (anti-spoof)
+  Client -> Router : dispatch concurrently to N distinct healthy peers
+  Router -> Peers : parallel base64+zstd getMultipleAccounts
+  Peers --> Router : compare (lamports, owner, executable, data)
+  note right of Router
+    Agreeing quorum -> return highest slot.
+    Disagreement -> tie-breaker peer or QuorumMismatch error.
+  end note
+end
+Router --> Caller : verified AccountData + slot
+
+Caller -> Client : shreds <slot> (pure UDP, 0 RPC)
+Client -> Repair : multi-peer striped HighestWindowIndex + WindowIndex
+Repair --> Client : Merkle shreds -> FEC -> BlockComponent (EntryBatch + BlockHeaderV1 + BlockFooterV1)
+Client --> Caller : entries + PoH blockhash + bank_hash + user_agent
+@enduml

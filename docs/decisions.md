@@ -31,3 +31,10 @@ status: active
 - **Evidence**: Landscape audit (`docs/01a27139aa9a7f86-solana-light-client-landscape.md`) verified Alpenglow went live on Solana mainnet in Oct 2026 while local test tooling (`solana-test-validator 3.0.15`) and transitional clusters still emit v3.0 CRDS records.
 - **Rejected alternative**: Supporting only Agave v4.0 `CrdsData` (would fail decoding mixed-version `PullResponse` batches and local `solana-test-validator 3.0.15` gossip responses).
 - **Reversal trigger**: Once local `solana-test-validator` and all public clusters fully drop v3.0 CRDS variants, `crates/solana-light-wire/src/gossip/legacy.rs` can be pruned.
+
+## 2026-12-13 — Active Gossip Capability Probing and Multi-Peer Quorum for Zero-Provider Reads
+
+- **Decision**: Support a zero-provider `--p2p-pool` mode that clears hardcoded public/paid RPC URLs, discovers SSRF-filtered `SocketKind::Rpc` and `SocketKind::RpcPubsub` endpoints from UDP Gossip, actively probes `getMultipleAccounts(base64+zstd)` plus slot freshness (`<= 32` slots behind tip), spreads reads across top healthy peers, and supports optional `--quorum N` multi-validator consensus verification.
+- **Evidence**: Live Mainnet-Beta Gossip probing (Dec 13, 2026) discovered `49` advertised public RPCs in 8 s (`3,769` total peers in 10 s), yielding `5` fresh open validators (`lag 0–2` slots, `34.2–35.9 ms` `getMultipleAccounts(base64+zstd)` RTT) while also exposing restricted nodes (one peer allowed `getSlot` but blocked `getMultipleAccounts`) and non-routable loopback advertisements (`127.0.0.1:7211`).
+- **Rejected alternative**: Blindly adding every Gossip-advertised `SocketKind::Rpc` address without probing (causes high error rates on closed/restricted ports and exposes single-peer spoofing risk).
+- **Reversal trigger**: If Solana adds compact protocol-level single-account state proofs, replace multi-peer `--quorum` with direct cryptographic proof verification.

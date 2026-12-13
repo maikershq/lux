@@ -13,6 +13,7 @@ AI-agent browsing map for `solana-light`.
 | Document | Description |
 | --- | --- |
 | [Architecture and protocol spec](./specs/01a270f9d05b7bde-architecture-and-protocol.md) | Defines workspace crate boundaries, Solana 2026 wire formats (Gossip CRDS, Repair/Merkle Shreds, TPU QUIC mTLS), read-optimization pipeline, acceptance criteria, and test plan. |
+| [Zero-provider P2P pool and Mainnet shreds spec](./specs/01a2715cd15c7328-zero-provider-p2p-pool-and-mainnet-shreds.md) | Specifies `--p2p-pool` Gossip RPC/WS capability probing, EWMA load-spreading, `--quorum N` anti-spoof read consensus, and Agave 4.x/Alpenglow `BlockComponent` multi-peer `ServeRepair` decoding. |
 
 ## Stories
 
