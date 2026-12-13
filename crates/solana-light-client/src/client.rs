@@ -4,7 +4,7 @@ use std::{
     collections::HashSet,
     net::SocketAddr,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use serde::Serialize;
@@ -15,10 +15,7 @@ use solana_light_p2p::{
     table::{ClusterTable, PeerSummary},
 };
 use solana_light_read::{
-    AccountData, Commitment, ReadOptions,
-    cache::ReadMetricsSnapshot,
-    discovery::{ProbeConfig, probe_reachable_ws, probe_rpc_candidates},
-    engine::ReadEngine,
+    AccountData, Commitment, ReadOptions, cache::ReadMetricsSnapshot, engine::ReadEngine,
     router::EndpointSnapshot,
 };
 use solana_light_tpu::{
@@ -26,13 +23,18 @@ use solana_light_tpu::{
     writer::{LeaderWriter, SendReport},
 };
 use solana_light_wire::{
-    tx::build_system_transfer,
+    bls::{CertVerificationReport, verify_block_finalization_cert},
+    tx::{TxV1Config, build_system_transfer, build_v1_system_transfer},
     types::{Hash, Keypair, Pubkey},
 };
 use tokio::sync::watch;
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
-use crate::{ClientError, ClientResult, config::LightClientConfig};
+use crate::{
+    ClientError, ClientResult,
+    config::LightClientConfig,
+    pool::{bootstrap_p2p_pool, probe_and_seed_pool},
+};
 
 /// Live operational telemetry snapshot for CLI and HTTP `/health` endpoints.
 #[derive(Clone, Debug, Serialize)]
@@ -261,6 +263,29 @@ impl SolanaLightClient {
         Ok(block)
     }
 
+    /// Cryptographically verifies the Alpenglow BLS12-381 `BlockFinalizationCert` embedded in
+    /// `block`'s `BlockFooterV1` against the epoch validator rank map (`getVatActiveSetRankMap`).
+    pub async fn verify_block_finalization_cert(
+        &self,
+        block: &ReassembledBlock,
+    ) -> ClientResult<Option<CertVerificationReport>> {
+        let Some(ref cert) = block.final_cert else {
+            return Ok(None);
+        };
+        let shred_version = self
+            .table
+            .shred_version()
+            .ok_or_else(|| ClientError::Config("unknown cluster shred_version".into()))?;
+        let rank_map = self.read.get_vat_active_set_rank_map(cert.slot).await?;
+        let report = verify_block_finalization_cert(
+            cert,
+            shred_version,
+            rank_map.total_stake,
+            &rank_map.validators,
+        )?;
+        Ok(Some(report))
+    }
+
     // --- Direct Current-Leader Write Plane ---
 
     pub async fn upcoming_leaders(&self, fanout: usize) -> ClientResult<(u64, Vec<LeaderTarget>)> {
@@ -279,7 +304,7 @@ impl SolanaLightClient {
         Ok(self.writer.send_and_confirm(raw_tx_bytes, timeout).await?)
     }
 
-    /// Builds, signs, and sends a native SOL transfer directly to the current leader over mTLS QUIC.
+    /// Builds, signs, and sends a Legacy native SOL transfer directly to the current leader over mTLS QUIC.
     pub async fn transfer_sol(
         &self,
         payer: &Keypair,
@@ -289,6 +314,21 @@ impl SolanaLightClient {
     ) -> ClientResult<SendReport> {
         let (blockhash, _, _) = self.get_latest_blockhash(Commitment::Confirmed).await?;
         let raw_tx = build_system_transfer(payer, &recipient, lamports, blockhash);
+        self.send_and_confirm(&raw_tx, confirm_timeout).await
+    }
+
+    /// Builds, signs, and sends an Agave v4.5 / `SIMD-0385` Transaction V1 (`0x81`) native SOL
+    /// transfer with inline priority fee and compute unit config directly to the current leader.
+    pub async fn transfer_sol_v1(
+        &self,
+        payer: &Keypair,
+        recipient: Pubkey,
+        lamports: u64,
+        tx_config: TxV1Config,
+        confirm_timeout: Duration,
+    ) -> ClientResult<SendReport> {
+        let (blockhash, _, _) = self.get_latest_blockhash(Commitment::Confirmed).await?;
+        let raw_tx = build_v1_system_transfer(payer, &recipient, lamports, blockhash, tx_config);
         self.send_and_confirm(&raw_tx, confirm_timeout).await
     }
 
@@ -312,79 +352,6 @@ impl SolanaLightClient {
         self.read.shutdown();
         if let Some(spy) = self.gossip.lock().expect("gossip lock").take() {
             spy.shutdown();
-        }
-    }
-}
-
-async fn bootstrap_p2p_pool(
-    read: &ReadEngine,
-    table: &ClusterTable,
-    probed: &mut HashSet<String>,
-    config: &LightClientConfig,
-) {
-    let target_peers = config.read.quorum.max(3);
-    let min_peers = config.read.quorum.max(1);
-    let start = Instant::now();
-    let deadline = start + config.p2p_bootstrap_timeout;
-
-    while Instant::now() < deadline {
-        probe_and_seed_pool(read, table, probed).await;
-        let count = read.endpoint_count();
-        if count >= target_peers
-            || (count >= min_peers && start.elapsed() >= Duration::from_secs(5))
-        {
-            info!(verified_rpcs = count, peers = table.len(), "p2p-pool ready");
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(600)).await;
-    }
-    info!(
-        verified_rpcs = read.endpoint_count(),
-        peers = table.len(),
-        "p2p-pool bootstrap finished"
-    );
-}
-
-async fn probe_and_seed_pool(
-    read: &ReadEngine,
-    table: &ClusterTable,
-    probed: &mut HashSet<String>,
-) {
-    let new_candidates: Vec<String> = table
-        .public_rpc_urls()
-        .into_iter()
-        .filter(|u| probed.insert(u.clone()))
-        .collect();
-    if !new_candidates.is_empty() {
-        let verified = probe_rpc_candidates(&new_candidates, &ProbeConfig::default()).await;
-        if !verified.is_empty() {
-            let seeded: Vec<(String, f64)> = verified
-                .iter()
-                .map(|p| (p.url.clone(), p.latency_ms))
-                .collect();
-            read.add_verified_rpc_endpoints(&seeded);
-            debug!(added = seeded.len(), "seeded verified gossip RPC peers");
-        }
-    }
-    if !read.has_ws() {
-        let mut ws_candidates = table.public_ws_urls();
-        if ws_candidates.is_empty() {
-            // Many open validators advertise `rpc` (e.g. :8899) while running PubSub on port+1 (:8900).
-            for ep in read.endpoints() {
-                if let Some(host_port) = ep.url.strip_prefix("http://")
-                    && let Ok(sock) = host_port.parse::<SocketAddr>()
-                {
-                    ws_candidates.push(format!(
-                        "ws://{}:{}",
-                        sock.ip(),
-                        sock.port().saturating_add(1)
-                    ));
-                }
-            }
-        }
-        if let Some(ws_url) = probe_reachable_ws(&ws_candidates, Duration::from_millis(1200)).await
-        {
-            read.attach_ws(ws_url);
         }
     }
 }
