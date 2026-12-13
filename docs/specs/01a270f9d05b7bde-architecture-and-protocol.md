@@ -39,7 +39,7 @@ This design explicitly accounts for Solana protocol boundaries rather than prete
 ### Non-Goals
 
 - Full SVM transaction execution, AccountsDB replay, or consensus voting.
-- Petabyte archival block/history indexing (handled by a separate archive or Old Faithful).
+- Petabyte archival block/history indexing (handled by dedicated archival indexers / Old Faithful).
 - Replacing staked validator software (`agave-validator`, `firedancer`).
 
 ## Architecture Diagrams

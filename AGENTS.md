@@ -12,7 +12,6 @@ Super-light Solana client in Rust optimized for low-latency, low-bandwidth data 
 - Commit each completed feature immediately as its own delivery unit; do not start the next feature while the current one is uncommitted.
 - Stage explicit changed paths only (`git add path/to/file`); never `git add .` or `git add -A`.
 - Use single-line conventional commit messages: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`. No multi-line messages, no `Co-Authored-By`, no `--no-verify`.
-- Before Git operations that contact SSH remotes, ensure an active `ssh-agent` with the repo-specific key.
 - Push to `origin` (`git@github.com:maikershq/solana-light.git`) and verify the remote contains the commit.
 
 ## Code quality rules
