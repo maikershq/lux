@@ -18,12 +18,25 @@ Measured on Apple Silicon (`arm64`, macOS `27.0.1`) against `solana-test-validat
 | Metric | Measured Value | Scope |
 | --- | --- | --- |
 | Release binary size | `6,398,352 bytes` (`6.10 MiB`) | `cargo build --release --bin solana-light` (`lto = "thin"`, `strip = "symbols"`) |
-| Live daemon RSS | `51,280 KB` (`50.1 MiB`) | `solana-light serve` with Gossip UDP + WS PubSub + HTTP/JSON-RPC proxy active |
-| Pure UDP Mainnet-Beta Gossip | `1,009` validators in `5 s` | Zero RPC calls (`--cluster mainnet --rpc "" --ws "" gossip --wait-secs 5`) |
+| Live daemon RSS | `19.3 MiB` (UDP Gossip) / `36.6–50.1 MiB` (full proxy) | `solana-light serve` on Mainnet-Beta (`3,767` peers + WSS) and localnet |
+| Pure UDP Mainnet-Beta Gossip | `1,009` peers in `5 s` (`3,769` in `10 s`) | Zero RPC calls (`--cluster mainnet --rpc "" --ws ""`) |
 | Pure UDP `ServeRepair` shreds | `96` shreds -> `65` entries -> exact PoH match | Zero RPC calls (`shreds <slot>` matched RPC `getBlock` `blockhash`) |
 | Direct mTLS QUIC transfer | Confirmed in `404 ms` | `used_rpc_fallback: false`, delivered to `tpu_quic` + `tpu_forwards_quic` |
 | Cold coalesced read (12 concurrent accounts) | `4.52 ms`, `1` batch (`12.0` req/batch) | `solana-light bench` (12 accounts, `base64+zstd` `getMultipleAccounts`) |
 | Warm cached reads (200 iterations) | `0` RPC calls, `p50 = 0 us`, `p99 = 2 us` | `solana-light bench --iterations 200` (`94.34%` combined hit rate) |
+
+## Hardware Requirements vs Current Solana Clients
+
+`solana-light` runs on a single core and under `64 MB` RAM with zero persistent disk writes (unlike full validators that replay AccountsDB on enterprise NVMe). Full sizing tiers, live measurements, and sources are in [Hardware Requirements Comparison](docs/01a27155f12f7e64-hardware-requirements-comparison.md).
+
+| Client | Role | CPU | RAM | Disk | Network |
+| --- | --- | --- | --- | --- | --- |
+| **`solana-light`** | Hybrid light client (Gossip + Repair shreds + cached/hedged reads + direct QUIC TPU writes) | **1 vCPU** (x86_64 or arm64) | **64–256 MB** (`19.3–50.1 MiB` measured) | **10 MB** (`0 B/s` ledger I/O) | 1–10 Mbps (NAT-friendly) |
+| **Mithril** | Go verifying full node | 6+ cores (>= 3.5 GHz, e.g. Zen 4) | 16 GB+ | >= 1 TB PCIe 4.0 NVMe (2 drives preferred) | 1 Gbps+ |
+| **Sig** | Zig validator client | 12–24+ cores (>= 3.5 GHz) | < 32 GB (snapshot/index) / 256–512 GB ECC (mainnet) | 2 x 1–2 TB enterprise NVMe | 1–10 Gbps symmetric |
+| **Agave Validator** | Rust consensus validator | 12c / 24t min (>= 2.8 GHz, SHA + AVX2) | 256 GB+ ECC | >= 2.5 TB isolated enterprise NVMe | 1–10 Gbps symmetric |
+| **Agave RPC Node** | Full state + secondary indexes | 16c / 32t min (>= 2.8 GHz, SHA + AVX2) | 512 GB–1 TB+ ECC | >= 3–4 TB isolated enterprise NVMe | 10 Gbps+ symmetric |
+| **Firedancer / Frankendancer** | C tile-based validator | 24c min / 32c rec (> 3 GHz, AVX-512) | 256 GB min / 512 GB ECC rec | 2 TB+ enterprise NVMe | 1–10 Gbps+ XDP NIC |
 
 ## Workspace Layout
 
@@ -136,6 +149,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - [Documentation Index](docs/index.md)
 - [Architecture and Protocol Spec](docs/specs/01a270f9d05b7bde-architecture-and-protocol.md) (with PlantUML system context, read pipeline, and leader write diagrams)
+- [Hardware Requirements vs Current Solana Clients](docs/01a27155f12f7e64-hardware-requirements-comparison.md)
 - [Bootstrap and Live Validation Story](docs/stories/01a270f9d05d7216-bootstrap-and-live-validation.md)
 - [Solana Light Client Landscape Audit (Dec 2026)](docs/01a27139aa9a7f86-solana-light-client-landscape.md)
 - [Architecture Decision Log](docs/decisions.md)
