@@ -20,6 +20,7 @@ AI-agent browsing map for `solana-light`.
 | Document | Description |
 | --- | --- |
 | [Bootstrap and live validation](./stories/01a270f9d05d7216-bootstrap-and-live-validation.md) | Live `solana-test-validator 3.0.15` and Mainnet-Beta validation report, measured footprint and latency benchmarks, protocol bugs caught, and known limits. |
+| [Live Mainnet `--p2p-pool` and Alpenglow shreds validation](./stories/01a271683fd470b9-mainnet-p2p-pool-and-alpenglow-shreds.md) | Live Solana Mainnet-Beta validation of zero-provider Gossip RPC swarming, `--quorum 2` anti-spoof reads, `SIMD-0385` Transaction V1, and pure-UDP Alpenglow block decoding (`832` shreds, exact PoH blockhash match). |
 
 ## Other docs
 
