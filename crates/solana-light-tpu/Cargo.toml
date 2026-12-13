@@ -1,0 +1,20 @@
+[package]
+name = "solana-light-tpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Direct current-leader Solana TPU QUIC writer with Ed25519 mTLS, leader schedule tracking, and fanout"
+
+[dependencies]
+base64.workspace = true
+dashmap.workspace = true
+quinn.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+solana-light-p2p = { path = "../solana-light-p2p" }
+solana-light-read = { path = "../solana-light-read" }
+solana-light-wire = { path = "../solana-light-wire" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
