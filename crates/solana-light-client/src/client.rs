@@ -1,0 +1,296 @@
+//! Unified `SolanaLightClient` composing Gossip, ServeRepair shreds, ReadEngine, and LeaderWriter.
+
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use serde::Serialize;
+use serde_json::Value;
+use solana_light_p2p::{
+    gossip::{GossipConfig, GossipSpy},
+    repair::{ReassembledBlock, RepairClient},
+    table::{ClusterTable, PeerSummary},
+};
+use solana_light_read::{
+    AccountData, Commitment, ReadOptions, cache::ReadMetricsSnapshot, engine::ReadEngine,
+    router::EndpointSnapshot,
+};
+use solana_light_tpu::{
+    schedule::LeaderTarget,
+    writer::{LeaderWriter, SendReport},
+};
+use solana_light_wire::{
+    tx::build_system_transfer,
+    types::{Hash, Keypair, Pubkey},
+};
+use tokio::sync::watch;
+use tracing::{debug, warn};
+
+use crate::{ClientError, ClientResult, config::LightClientConfig};
+
+/// Live operational telemetry snapshot for CLI and HTTP `/health` endpoints.
+#[derive(Clone, Debug, Serialize)]
+pub struct HealthSnapshot {
+    pub gossip_enabled: bool,
+    pub peers: usize,
+    pub shred_version: Option<u16>,
+    pub active_quic_connections: usize,
+    pub tpu_identity: Pubkey,
+    pub read_metrics: ReadMetricsSnapshot,
+    pub rpc_endpoints: Vec<EndpointSnapshot>,
+}
+
+/// Super-light Solana client optimized for fast data reads with direct current-leader TPU QUIC writes.
+#[derive(Clone)]
+pub struct SolanaLightClient {
+    read: ReadEngine,
+    table: ClusterTable,
+    writer: LeaderWriter,
+    gossip: Arc<Mutex<Option<GossipSpy>>>,
+    gossip_enabled: bool,
+    shutdown_tx: watch::Sender<bool>,
+}
+
+impl SolanaLightClient {
+    pub async fn connect(config: LightClientConfig) -> ClientResult<Self> {
+        let mut read_cfg = config.read.clone();
+        read_cfg.rpc_urls = config.rpc_urls.clone();
+        read_cfg.ws_url = config.ws_url.clone();
+        let read = ReadEngine::new(read_cfg)?;
+
+        let mut gossip_spy: Option<GossipSpy> = None;
+        let table = if config.enable_gossip {
+            let entrypoints = config.resolve_gossip_entrypoints().await?;
+            if entrypoints.is_empty() {
+                warn!(
+                    "gossip enabled but no entrypoints resolved; falling back to RPC cluster nodes"
+                );
+                ClusterTable::new()
+            } else {
+                match GossipSpy::spawn(GossipConfig {
+                    entrypoints,
+                    shred_version: config.shred_version,
+                    pull_interval: config.gossip_pull_interval,
+                    ..GossipConfig::default()
+                })
+                .await
+                {
+                    Ok(spy) => {
+                        let t = spy.table().clone();
+                        gossip_spy = Some(spy);
+                        t
+                    }
+                    Err(err) => {
+                        warn!(%err, "failed to bind UDP gossip socket; falling back to RPC cluster nodes");
+                        ClusterTable::new()
+                    }
+                }
+            }
+        } else {
+            ClusterTable::new()
+        };
+
+        let writer = LeaderWriter::new(read.clone(), table.clone(), config.tpu.clone())?;
+        // Best-effort initial leader schedule & cluster-node sync (non-fatal if offline).
+        if let Err(err) = writer.refresh_schedule().await {
+            debug!(%err, "initial leader schedule refresh deferred");
+        }
+
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+        let bg_read = read.clone();
+        let bg_table = table.clone();
+        let bg_writer = writer.clone();
+        let discover_rpcs = config.discover_gossip_rpcs;
+
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(10));
+            loop {
+                tokio::select! {
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    _ = tick.tick() => {
+                        if discover_rpcs {
+                            let public_rpcs = bg_table.public_rpc_urls();
+                            if !public_rpcs.is_empty() {
+                                bg_read.add_rpc_endpoints(&public_rpcs);
+                            }
+                        }
+                        let _ = bg_writer.refresh_schedule().await;
+                    }
+                }
+            }
+        });
+
+        Ok(Self {
+            read,
+            table,
+            writer,
+            gossip: Arc::new(Mutex::new(gossip_spy)),
+            gossip_enabled: config.enable_gossip,
+            shutdown_tx,
+        })
+    }
+
+    pub fn read_engine(&self) -> &ReadEngine {
+        &self.read
+    }
+
+    pub fn cluster_table(&self) -> &ClusterTable {
+        &self.table
+    }
+
+    pub fn leader_writer(&self) -> &LeaderWriter {
+        &self.writer
+    }
+
+    pub async fn wait_for_gossip_peers(
+        &self,
+        min_peers: usize,
+        timeout: Duration,
+    ) -> ClientResult<usize> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let count = self.table.len();
+            if count >= min_peers {
+                return Ok(count);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(ClientError::P2p(solana_light_p2p::P2pError::Timeout(
+                    format!("gossip peers ({count}/{min_peers})"),
+                )));
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }
+
+    // --- Optimized Read Plane ---
+
+    pub async fn get_account(
+        &self,
+        pubkey: Pubkey,
+        opts: ReadOptions,
+    ) -> ClientResult<(Option<AccountData>, u64)> {
+        Ok(self.read.get_account(pubkey, opts).await?)
+    }
+
+    pub async fn get_multiple_accounts(
+        &self,
+        pubkeys: &[Pubkey],
+        opts: ReadOptions,
+    ) -> ClientResult<(Vec<Option<AccountData>>, u64)> {
+        Ok(self.read.get_multiple_accounts(pubkeys, opts).await?)
+    }
+
+    pub async fn get_balance(
+        &self,
+        pubkey: Pubkey,
+        commitment: Commitment,
+    ) -> ClientResult<(u64, u64)> {
+        Ok(self.read.get_balance(pubkey, commitment).await?)
+    }
+
+    pub async fn get_slot(&self, commitment: Commitment) -> ClientResult<u64> {
+        Ok(self.read.get_slot(commitment).await?)
+    }
+
+    pub async fn get_latest_blockhash(
+        &self,
+        commitment: Commitment,
+    ) -> ClientResult<(Hash, u64, u64)> {
+        Ok(self.read.get_latest_blockhash(commitment).await?)
+    }
+
+    pub fn watch_account(&self, pubkey: Pubkey) {
+        self.read.watch_account(pubkey);
+    }
+
+    pub async fn raw_json_rpc(&self, method: &str, params: Value) -> ClientResult<Value> {
+        Ok(self.read.raw_json_rpc(method, params).await?)
+    }
+
+    // --- P2P Topology & Shreds ---
+
+    pub fn peers(&self) -> Vec<PeerSummary> {
+        self.table.summaries()
+    }
+
+    pub fn tpu_quic_of(&self, pubkey: &Pubkey) -> Option<SocketAddr> {
+        self.table.tpu_quic(pubkey)
+    }
+
+    /// Fetches and decodes raw Merkle shreds of `slot` via UDP `ServeRepair` (and feeds its PoH blockhash into ReadEngine).
+    pub async fn fetch_slot_block(
+        &self,
+        slot: u64,
+        timeout: Duration,
+    ) -> ClientResult<ReassembledBlock> {
+        let peers = self.table.serve_repair_peers();
+        let (peer_id, peer_addr) = peers.first().copied().ok_or_else(|| {
+            ClientError::P2p(solana_light_p2p::P2pError::NoPeers("serve_repair".into()))
+        })?;
+        let repair = RepairClient::bind_ephemeral().await?;
+        let block = repair
+            .fetch_slot_block(peer_id, peer_addr, slot, timeout)
+            .await?;
+        if let Some(bh) = block.blockhash {
+            self.read.update_blockhash_from_shred(bh, slot);
+        }
+        Ok(block)
+    }
+
+    // --- Direct Current-Leader Write Plane ---
+
+    pub async fn upcoming_leaders(&self, fanout: usize) -> ClientResult<(u64, Vec<LeaderTarget>)> {
+        Ok(self.writer.upcoming_leaders(fanout).await?)
+    }
+
+    pub async fn send_transaction(&self, raw_tx_bytes: &[u8]) -> ClientResult<SendReport> {
+        Ok(self.writer.send_transaction(raw_tx_bytes).await?)
+    }
+
+    pub async fn send_and_confirm(
+        &self,
+        raw_tx_bytes: &[u8],
+        timeout: Duration,
+    ) -> ClientResult<SendReport> {
+        Ok(self.writer.send_and_confirm(raw_tx_bytes, timeout).await?)
+    }
+
+    /// Builds, signs, and sends a native SOL transfer directly to the current leader over mTLS QUIC.
+    pub async fn transfer_sol(
+        &self,
+        payer: &Keypair,
+        recipient: Pubkey,
+        lamports: u64,
+        confirm_timeout: Duration,
+    ) -> ClientResult<SendReport> {
+        let (blockhash, _, _) = self.get_latest_blockhash(Commitment::Confirmed).await?;
+        let raw_tx = build_system_transfer(payer, &recipient, lamports, blockhash);
+        self.send_and_confirm(&raw_tx, confirm_timeout).await
+    }
+
+    pub fn health_snapshot(&self) -> HealthSnapshot {
+        HealthSnapshot {
+            gossip_enabled: self.gossip_enabled,
+            peers: self.table.len(),
+            shred_version: self.table.shred_version(),
+            active_quic_connections: self.writer.pool().active_connections(),
+            tpu_identity: self.writer.pool().identity_pubkey(),
+            read_metrics: self.read.metrics(),
+            rpc_endpoints: self.read.endpoints(),
+        }
+    }
+
+    pub fn shutdown(&self) {
+        let _ = self.shutdown_tx.send(true);
+        self.read.shutdown();
+        if let Some(spy) = self.gossip.lock().expect("gossip lock").take() {
+            spy.shutdown();
+        }
+    }
+}

@@ -1442,6 +1442,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-light-client"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "solana-light-p2p",
+ "solana-light-read",
+ "solana-light-tpu",
+ "solana-light-wire",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "zstd 0.13.6",
+]
+
+[[package]]
 name = "solana-light-p2p"
 version = "0.1.0"
 dependencies = [
