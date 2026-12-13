@@ -68,10 +68,19 @@ pub fn decode_versioned_tx(bytes: &[u8]) -> WireResult<RawTransaction> {
     read_versioned_tx(&mut r)
 }
 
-/// Reads one `VersionedTransaction` from a `WireReader`, advancing past its exact byte span.
+/// Reads one `VersionedTransaction` (Legacy, v0, or SIMD-0385 v1) from a `WireReader`.
 pub fn read_versioned_tx(r: &mut WireReader<'_>) -> WireResult<RawTransaction> {
     let start = r.position();
-    let num_sigs = usize::from(r.read_short_u16()?);
+    let discriminator = r.read_u8()?;
+    if discriminator == 0x81 {
+        return read_v1_tx(r, start);
+    }
+    if discriminator & 0x80 != 0 {
+        return Err(crate::WireError::InvalidDiscriminant(u32::from(
+            discriminator,
+        )));
+    }
+    let num_sigs = usize::from(discriminator);
     let mut signatures = Vec::with_capacity(num_sigs);
     for _ in 0..num_sigs {
         signatures.push(r.read_signature()?);
@@ -130,25 +139,6 @@ pub fn read_versioned_tx(r: &mut WireReader<'_>) -> WireResult<RawTransaction> {
     }
 
     let end = r.position();
-    let raw_bytes = r.remaining_slice();
-    let _ = raw_bytes;
-    // Slice raw_bytes directly via full span helper.
-    let _ = (start, end);
-
-    let mut writer = WireWriter::with_capacity(end - start);
-    write_raw_tx_fields(
-        &mut writer,
-        version,
-        &signatures,
-        num_required_signatures,
-        num_readonly_signed,
-        num_readonly_unsigned,
-        &static_account_keys,
-        &recent_blockhash,
-        &instructions,
-        &address_table_lookups,
-    );
-
     Ok(RawTransaction {
         version,
         signatures,
@@ -159,56 +149,66 @@ pub fn read_versioned_tx(r: &mut WireReader<'_>) -> WireResult<RawTransaction> {
         recent_blockhash,
         instructions,
         address_table_lookups,
-        raw_bytes: writer.into_bytes(),
+        raw_bytes: r.slice(start, end).to_vec(),
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn write_raw_tx_fields(
-    w: &mut WireWriter,
-    version: Option<u8>,
-    signatures: &[Signature],
-    num_required_signatures: u8,
-    num_readonly_signed: u8,
-    num_readonly_unsigned: u8,
-    static_account_keys: &[Pubkey],
-    recent_blockhash: &Hash,
-    instructions: &[CompiledInstruction],
-    address_table_lookups: &[MessageAddressTableLookup],
-) {
-    w.write_short_u16(signatures.len() as u16);
-    for sig in signatures {
-        w.write_signature(sig);
+/// Reads a SIMD-0385 Transaction V1 (version byte `0x81` already consumed, tail signatures).
+fn read_v1_tx(r: &mut WireReader<'_>, start: usize) -> WireResult<RawTransaction> {
+    let num_required_signatures = r.read_u8()?;
+    let num_readonly_signed = r.read_u8()?;
+    let num_readonly_unsigned = r.read_u8()?;
+    let config_mask = r.read_u32()?;
+    let recent_blockhash = r.read_hash()?;
+    let num_ixs = usize::from(r.read_u8()?);
+    let num_keys = usize::from(r.read_u8()?);
+
+    let mut static_account_keys = Vec::with_capacity(num_keys);
+    for _ in 0..num_keys {
+        static_account_keys.push(r.read_pubkey()?);
     }
-    if let Some(v) = version {
-        w.write_u8(0x80 | v);
+
+    // Each set bit in TransactionConfigMask corresponds to 4 bytes in ConfigValues.
+    let config_bytes = (config_mask.count_ones() as usize) * 4;
+    let _ = r.read_bytes(config_bytes)?;
+
+    let mut ix_headers = Vec::with_capacity(num_ixs);
+    for _ in 0..num_ixs {
+        let program_id_index = r.read_u8()?;
+        let acc_len = usize::from(r.read_u8()?);
+        let data_len = usize::from(r.read_u16()?);
+        ix_headers.push((program_id_index, acc_len, data_len));
     }
-    w.write_u8(num_required_signatures);
-    w.write_u8(num_readonly_signed);
-    w.write_u8(num_readonly_unsigned);
-    w.write_short_u16(static_account_keys.len() as u16);
-    for key in static_account_keys {
-        w.write_pubkey(key);
+
+    let mut instructions = Vec::with_capacity(num_ixs);
+    for (program_id_index, acc_len, data_len) in ix_headers {
+        let accounts = r.read_bytes(acc_len)?.to_vec();
+        let data = r.read_bytes(data_len)?.to_vec();
+        instructions.push(CompiledInstruction {
+            program_id_index,
+            accounts,
+            data,
+        });
     }
-    w.write_hash(recent_blockhash);
-    w.write_short_u16(instructions.len() as u16);
-    for ix in instructions {
-        w.write_u8(ix.program_id_index);
-        w.write_short_u16(ix.accounts.len() as u16);
-        w.write_bytes(&ix.accounts);
-        w.write_short_u16(ix.data.len() as u16);
-        w.write_bytes(&ix.data);
+
+    let mut signatures = Vec::with_capacity(usize::from(num_required_signatures));
+    for _ in 0..num_required_signatures {
+        signatures.push(r.read_signature()?);
     }
-    if version.is_some() {
-        w.write_short_u16(address_table_lookups.len() as u16);
-        for alt in address_table_lookups {
-            w.write_pubkey(&alt.account_key);
-            w.write_short_u16(alt.writable_indexes.len() as u16);
-            w.write_bytes(&alt.writable_indexes);
-            w.write_short_u16(alt.readonly_indexes.len() as u16);
-            w.write_bytes(&alt.readonly_indexes);
-        }
-    }
+
+    let end = r.position();
+    Ok(RawTransaction {
+        version: Some(1),
+        signatures,
+        num_required_signatures,
+        num_readonly_signed,
+        num_readonly_unsigned,
+        static_account_keys,
+        recent_blockhash,
+        instructions,
+        address_table_lookups: Vec::new(),
+        raw_bytes: r.slice(start, end).to_vec(),
+    })
 }
 
 /// Decodes a `DATA_COMPLETE` `BlockComponent` payload, returning its `Entry` list

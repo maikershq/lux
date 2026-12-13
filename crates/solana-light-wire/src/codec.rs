@@ -30,6 +30,10 @@ impl<'a> WireReader<'a> {
         &self.buf[self.pos..]
     }
 
+    pub fn slice(&self, start: usize, end: usize) -> &'a [u8] {
+        &self.buf[start..end]
+    }
+
     pub fn read_bytes(&mut self, len: usize) -> WireResult<&'a [u8]> {
         let end = self.pos.checked_add(len).ok_or(WireError::UnexpectedEof)?;
         if end > self.buf.len() {

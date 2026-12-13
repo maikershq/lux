@@ -265,4 +265,37 @@ fn alpenglow_block_component_markers_and_trailing_padding() {
         }
         other => panic!("expected BlockFooter, got {other:?}"),
     }
+
+    // 4. SIMD-0385 Transaction V1 (0x81 prefix, inline config mask, tail signatures).
+    let k0 = Keypair::generate().pubkey();
+    let k1 = Keypair::generate().pubkey();
+    let bh = Hash::new([0x99; 32]);
+    let mut v1 = WireWriter::new();
+    v1.write_u8(0x81); // VersionByte = 129
+    v1.write_u8(1); // num_required_signatures
+    v1.write_u8(0); // num_readonly_signed
+    v1.write_u8(1); // num_readonly_unsigned
+    v1.write_u32(0b00111); // priority_fee (2 bits = 8B) + compute_unit_limit (1 bit = 4B) -> 12B
+    v1.write_hash(&bh);
+    v1.write_u8(1); // num_instructions
+    v1.write_u8(2); // num_addresses
+    v1.write_pubkey(&k0);
+    v1.write_pubkey(&k1);
+    v1.write_u64(5_000); // priority_fee
+    v1.write_u32(200_000); // compute_unit_limit
+    v1.write_u8(1); // ix[0].program_id_index
+    v1.write_u8(1); // ix[0].num_accounts
+    v1.write_u16(4); // ix[0].data_len
+    v1.write_u8(0); // ix[0].accounts
+    v1.write_bytes(&[1, 2, 3, 4]); // ix[0].data
+    v1.write_bytes(&[0xab; 64]); // tail signature
+    let v1_bytes = v1.into_bytes();
+    let parsed_v1 = decode_versioned_tx(&v1_bytes).unwrap();
+    assert_eq!(parsed_v1.version, Some(1));
+    assert_eq!(parsed_v1.signatures.len(), 1);
+    assert_eq!(parsed_v1.static_account_keys, vec![k0, k1]);
+    assert_eq!(parsed_v1.recent_blockhash, bh);
+    assert_eq!(parsed_v1.instructions.len(), 1);
+    assert_eq!(parsed_v1.instructions[0].data, vec![1, 2, 3, 4]);
+    assert_eq!(parsed_v1.raw_bytes, v1_bytes);
 }

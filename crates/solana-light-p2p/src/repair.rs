@@ -19,7 +19,7 @@ use solana_light_wire::{
     types::{Hash, Keypair, Pubkey},
 };
 use tokio::net::UdpSocket;
-use tracing::trace;
+use tracing::{debug, trace};
 
 use crate::{P2pError, P2pResult};
 
@@ -157,7 +157,7 @@ impl RepairClient {
 
         while Instant::now() < deadline {
             if let Some(last) = last_shred_idx {
-                if data_by_idx.len() == usize::try_from(last).unwrap_or(usize::MAX) + 1 {
+                if (0..=last).all(|i| data_by_idx.contains_key(&i)) {
                     return assemble_block(slot, &data_by_idx);
                 }
                 if last_burst.elapsed() >= BURST_INTERVAL {
@@ -255,7 +255,7 @@ impl RepairClient {
             }
         }
         if let Some(last) = last_shred_idx
-            && data_by_idx.len() == usize::try_from(last).unwrap_or(usize::MAX) + 1
+            && (0..=last).all(|i| data_by_idx.contains_key(&i))
         {
             return assemble_block(slot, &data_by_idx);
         }
@@ -333,8 +333,19 @@ fn assemble_block(
     for shred in data_by_idx.values() {
         segment.extend_from_slice(&shred.payload);
         if shred.data_complete() && !segment.is_empty() {
+            let component = decode_block_component(&segment).inspect_err(|err| {
+                debug!(
+                    slot,
+                    shred_idx = shred.index,
+                    flags = format_args!("0x{:02x}", shred.flags),
+                    seg_len = segment.len(),
+                    prefix = format_args!("{:02x?}", &segment[..segment.len().min(32)]),
+                    %err,
+                    "block component decode failed"
+                );
+            })?;
             apply_component(
-                decode_block_component(&segment)?,
+                component,
                 &mut entries,
                 &mut parent_slot,
                 &mut parent_block_id,

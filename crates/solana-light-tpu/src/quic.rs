@@ -130,7 +130,12 @@ impl QuicTpuPool {
 
     /// Sends one serialized Solana transaction over a unidirectional QUIC stream to `addr`.
     pub async fn send_raw_tx(&self, addr: SocketAddr, tx_bytes: &[u8]) -> TpuResult<()> {
-        if tx_bytes.len() > PACKET_DATA_SIZE {
+        let max_len = if tx_bytes.first() == Some(&0x81) {
+            4096 // SIMD-0296 / SIMD-0385 Transaction V1 max size
+        } else {
+            PACKET_DATA_SIZE
+        };
+        if tx_bytes.len() > max_len {
             return Err(TpuError::TxTooLarge(tx_bytes.len()));
         }
         // Try cached connection first; reconnect once if the peer closed an idle session.
