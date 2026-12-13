@@ -6,6 +6,7 @@ members = [
     "crates/solana-light-read",
     "crates/solana-light-tpu",
     "crates/solana-light-client",
+    "crates/solana-light-cli",
 ]
 
 [workspace.package]
@@ -15,8 +16,10 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/maikershq/solana-light"
 
 [workspace.dependencies]
+axum = "0.8"
 base64 = "0.22"
 bs58 = "0.5"
+clap = { version = "4.5", features = ["derive", "env"] }
 dashmap = "6.1"
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 futures-util = "0.3"
@@ -29,9 +32,10 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
 thiserror = "2.0"
-tokio = { version = "1.44", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.44", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zstd = "0.13"
 
 [profile.release]
