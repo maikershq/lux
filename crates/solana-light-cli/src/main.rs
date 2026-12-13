@@ -1,11 +1,11 @@
 //! `solana-light` CLI and local HTTP/JSON-RPC proxy daemon.
 
 mod commands;
-mod server;
 
 use std::{net::SocketAddr, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
+use solana_light_cli::server;
 use solana_light_client::{ClusterPreset, LightClientConfig, Pubkey, SolanaLightClient};
 use tracing_subscriber::EnvFilter;
 

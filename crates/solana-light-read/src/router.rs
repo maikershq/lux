@@ -214,11 +214,24 @@ impl HedgedRpcRouter {
             }
         };
         if !resp.status().is_success() {
-            let code = i64::from(resp.status().as_u16());
+            let status = resp.status().as_u16();
+            let retry_after_ms = resp
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .map(|s| ((s * 1000.0).ceil() as u64).clamp(1_000, 60_000));
             self.record_err(url);
+            if status == 429 {
+                return Err(ReadError::RateLimited {
+                    retry_after_ms,
+                    message: "HTTP status 429".to_string(),
+                });
+            }
             return Err(ReadError::Rpc {
-                code,
-                message: format!("HTTP status {code}"),
+                code: i64::from(status),
+                message: format!("HTTP status {status}"),
             });
         }
         let parsed: Value = match resp.json().await {
@@ -238,6 +251,12 @@ impl HedgedRpcRouter {
             // Transport/overload errors trip breaker; pure user errors (-32602) do not.
             if code != -32602 {
                 self.record_err(url);
+            }
+            if code == -32429 {
+                return Err(ReadError::RateLimited {
+                    retry_after_ms: Some(5_000),
+                    message,
+                });
             }
             return Err(ReadError::Rpc { code, message });
         }

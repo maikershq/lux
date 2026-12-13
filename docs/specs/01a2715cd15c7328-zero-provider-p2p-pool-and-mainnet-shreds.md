@@ -59,6 +59,13 @@ Each `DATA_COMPLETE` shred segment encodes **one** `BlockComponent` (trailing pa
   - Normalize each `Option<AccountData>` by `(lamports, owner, executable, data)` (ignoring `rent_epoch` variance).
   - If `>= quorum` distinct endpoints return identical normalized account lists, accept and return the result with the highest `context.slot`. Otherwise return `ReadError::QuorumMismatch`.
 
+### Local `jsonParsed` Decoding, `getTokenSupply`, and Rate-Limit Passthrough (`solana-light-cli`)
+
+- `getAccountInfo` and `getMultipleAccounts` with `encoding: "jsonParsed"` decode SPL Token and Token-2022 Mint (82 B) and Token Account (165 B) layouts locally over the coalesced/cached/quorum read path (`json_parsed.rs`), resolving token mint decimals via cached `getMultipleAccounts` and transparently falling back to `raw_json_rpc` for non-SPL program accounts.
+- `getTokenSupply` reads the Mint account through the coalesced/cached/quorum path and returns exact `amount`, `decimals`, `uiAmount`, and `uiAmountString`.
+- Upstream HTTP `429` (with `Retry-After`) and JSON-RPC `-32429` responses map to `ReadError::RateLimited` and propagate HTTP `429` + `Retry-After` header + JSON-RPC error code `-32429` so downstream clients back off cleanly.
+- `Dockerfile` packages the stripped release binary into a minimal non-root Alpine container (`EXPOSE 8890`, `HEALTHCHECK /health`) for sidecar deployment.
+
 ## Acceptance Criteria
 
 1. `solana-light-wire` decodes Agave v3.0 `Vec<Entry>`, trailing-padded `EntryBatch`, and Agave 4.x/Alpenglow `BlockHeaderV1`, `BlockFooterV1`, `UpdateParentV1`, and unknown TLV markers with deterministic unit tests.

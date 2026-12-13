@@ -18,6 +18,11 @@ pub enum ReadError {
     Http(#[from] reqwest::Error),
     #[error("rpc error {code}: {message}")]
     Rpc { code: i64, message: String },
+    #[error("rate limited: {message}")]
+    RateLimited {
+        retry_after_ms: Option<u64>,
+        message: String,
+    },
     #[error("no healthy rpc endpoints available")]
     NoHealthyEndpoints,
     #[error("insufficient healthy endpoints for quorum: need {required}, available {available}")]
