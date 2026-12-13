@@ -1,9 +1,10 @@
 //! Unified `SolanaLightClient` composing Gossip, ServeRepair shreds, ReadEngine, and LeaderWriter.
 
 use std::{
+    collections::HashSet,
     net::SocketAddr,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::Serialize;
@@ -14,7 +15,10 @@ use solana_light_p2p::{
     table::{ClusterTable, PeerSummary},
 };
 use solana_light_read::{
-    AccountData, Commitment, ReadOptions, cache::ReadMetricsSnapshot, engine::ReadEngine,
+    AccountData, Commitment, ReadOptions,
+    cache::ReadMetricsSnapshot,
+    discovery::{ProbeConfig, probe_reachable_ws, probe_rpc_candidates},
+    engine::ReadEngine,
     router::EndpointSnapshot,
 };
 use solana_light_tpu::{
@@ -26,7 +30,7 @@ use solana_light_wire::{
     types::{Hash, Keypair, Pubkey},
 };
 use tokio::sync::watch;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::{ClientError, ClientResult, config::LightClientConfig};
 
@@ -34,6 +38,9 @@ use crate::{ClientError, ClientResult, config::LightClientConfig};
 #[derive(Clone, Debug, Serialize)]
 pub struct HealthSnapshot {
     pub gossip_enabled: bool,
+    pub p2p_pool: bool,
+    pub quorum: usize,
+    pub ws_connected: bool,
     pub peers: usize,
     pub shred_version: Option<u16>,
     pub active_quic_connections: usize,
@@ -50,6 +57,7 @@ pub struct SolanaLightClient {
     writer: LeaderWriter,
     gossip: Arc<Mutex<Option<GossipSpy>>>,
     gossip_enabled: bool,
+    p2p_pool: bool,
     shutdown_tx: watch::Sender<bool>,
 }
 
@@ -92,6 +100,11 @@ impl SolanaLightClient {
             ClusterTable::new()
         };
 
+        let mut probed_rpcs: HashSet<String> = HashSet::new();
+        if config.p2p_pool {
+            bootstrap_p2p_pool(&read, &table, &mut probed_rpcs, &config).await;
+        }
+
         let writer = LeaderWriter::new(read.clone(), table.clone(), config.tpu.clone())?;
         // Best-effort initial leader schedule & cluster-node sync (non-fatal if offline).
         if let Err(err) = writer.refresh_schedule().await {
@@ -103,9 +116,11 @@ impl SolanaLightClient {
         let bg_table = table.clone();
         let bg_writer = writer.clone();
         let discover_rpcs = config.discover_gossip_rpcs;
+        let bg_p2p_pool = config.p2p_pool;
 
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(10));
+            let mut tick = tokio::time::interval(Duration::from_secs(15));
+            let mut cycle = 0u32;
             loop {
                 tokio::select! {
                     _ = shutdown_rx.changed() => {
@@ -114,11 +129,12 @@ impl SolanaLightClient {
                         }
                     }
                     _ = tick.tick() => {
-                        if discover_rpcs {
-                            let public_rpcs = bg_table.public_rpc_urls();
-                            if !public_rpcs.is_empty() {
-                                bg_read.add_rpc_endpoints(&public_rpcs);
-                            }
+                        cycle = cycle.wrapping_add(1);
+                        if cycle.is_multiple_of(6) {
+                            probed_rpcs.clear();
+                        }
+                        if discover_rpcs || bg_p2p_pool {
+                            probe_and_seed_pool(&bg_read, &bg_table, &mut probed_rpcs).await;
                         }
                         let _ = bg_writer.refresh_schedule().await;
                     }
@@ -132,6 +148,7 @@ impl SolanaLightClient {
             writer,
             gossip: Arc::new(Mutex::new(gossip_spy)),
             gossip_enabled: config.enable_gossip,
+            p2p_pool: config.p2p_pool,
             shutdown_tx,
         })
     }
@@ -223,20 +240,21 @@ impl SolanaLightClient {
         self.table.tpu_quic(pubkey)
     }
 
-    /// Fetches and decodes raw Merkle shreds of `slot` via UDP `ServeRepair` (and feeds its PoH blockhash into ReadEngine).
+    /// Fetches and decodes raw Merkle shreds of `slot` via multi-peer UDP `ServeRepair`
+    /// (and feeds its PoH blockhash into ReadEngine).
     pub async fn fetch_slot_block(
         &self,
         slot: u64,
         timeout: Duration,
     ) -> ClientResult<ReassembledBlock> {
         let peers = self.table.serve_repair_peers();
-        let (peer_id, peer_addr) = peers.first().copied().ok_or_else(|| {
-            ClientError::P2p(solana_light_p2p::P2pError::NoPeers("serve_repair".into()))
-        })?;
+        if peers.is_empty() {
+            return Err(ClientError::P2p(solana_light_p2p::P2pError::NoPeers(
+                "serve_repair".into(),
+            )));
+        }
         let repair = RepairClient::bind_ephemeral().await?;
-        let block = repair
-            .fetch_slot_block(peer_id, peer_addr, slot, timeout)
-            .await?;
+        let block = repair.fetch_slot_block_multi(&peers, slot, timeout).await?;
         if let Some(bh) = block.blockhash {
             self.read.update_blockhash_from_shred(bh, slot);
         }
@@ -277,6 +295,9 @@ impl SolanaLightClient {
     pub fn health_snapshot(&self) -> HealthSnapshot {
         HealthSnapshot {
             gossip_enabled: self.gossip_enabled,
+            p2p_pool: self.p2p_pool,
+            quorum: self.read.quorum(),
+            ws_connected: self.read.has_ws(),
             peers: self.table.len(),
             shred_version: self.table.shred_version(),
             active_quic_connections: self.writer.pool().active_connections(),
@@ -291,6 +312,65 @@ impl SolanaLightClient {
         self.read.shutdown();
         if let Some(spy) = self.gossip.lock().expect("gossip lock").take() {
             spy.shutdown();
+        }
+    }
+}
+
+async fn bootstrap_p2p_pool(
+    read: &ReadEngine,
+    table: &ClusterTable,
+    probed: &mut HashSet<String>,
+    config: &LightClientConfig,
+) {
+    let target_peers = config.read.quorum.max(3);
+    let min_peers = config.read.quorum.max(1);
+    let start = Instant::now();
+    let deadline = start + config.p2p_bootstrap_timeout;
+
+    while Instant::now() < deadline {
+        probe_and_seed_pool(read, table, probed).await;
+        let count = read.endpoint_count();
+        if count >= target_peers
+            || (count >= min_peers && start.elapsed() >= Duration::from_secs(5))
+        {
+            info!(verified_rpcs = count, peers = table.len(), "p2p-pool ready");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+    }
+    info!(
+        verified_rpcs = read.endpoint_count(),
+        peers = table.len(),
+        "p2p-pool bootstrap finished"
+    );
+}
+
+async fn probe_and_seed_pool(
+    read: &ReadEngine,
+    table: &ClusterTable,
+    probed: &mut HashSet<String>,
+) {
+    let new_candidates: Vec<String> = table
+        .public_rpc_urls()
+        .into_iter()
+        .filter(|u| probed.insert(u.clone()))
+        .collect();
+    if !new_candidates.is_empty() {
+        let verified = probe_rpc_candidates(&new_candidates, &ProbeConfig::default()).await;
+        if !verified.is_empty() {
+            let seeded: Vec<(String, f64)> = verified
+                .iter()
+                .map(|p| (p.url.clone(), p.latency_ms))
+                .collect();
+            read.add_verified_rpc_endpoints(&seeded);
+            debug!(added = seeded.len(), "seeded verified gossip RPC peers");
+        }
+    }
+    if !read.has_ws() {
+        let ws_candidates = table.public_ws_urls();
+        if let Some(ws_url) = probe_reachable_ws(&ws_candidates, Duration::from_millis(1200)).await
+        {
+            read.attach_ws(ws_url);
         }
     }
 }

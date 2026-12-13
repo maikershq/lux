@@ -109,8 +109,24 @@ async fn unified_client_reads_caches_and_resolves_leaders_without_gossip() {
 
     let health = client.health_snapshot();
     assert_eq!(health.peers, 1);
+    assert!(!health.p2p_pool);
+    assert_eq!(health.quorum, 1);
     assert!(health.read_metrics.rpc_calls >= 1);
 
     client.shutdown();
     tokio::time::sleep(Duration::from_millis(10)).await;
+}
+
+#[test]
+fn p2p_pool_clears_hardcoded_rpc_and_ws_presets() {
+    let mut cfg = LightClientConfig::from_preset(ClusterPreset::Mainnet);
+    assert!(!cfg.rpc_urls.is_empty());
+    assert!(cfg.ws_url.is_some());
+
+    cfg.enable_p2p_pool();
+    assert!(cfg.p2p_pool);
+    assert!(cfg.enable_gossip);
+    assert!(cfg.discover_gossip_rpcs);
+    assert!(cfg.rpc_urls.is_empty());
+    assert!(cfg.ws_url.is_none());
 }
