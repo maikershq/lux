@@ -94,12 +94,12 @@ impl LeaderScheduleTracker {
             && let Ok(nodes) = read.get_cluster_nodes().await
         {
             for n in nodes {
-                let mut ci = ContactInfo::new(
-                    n.pubkey,
-                    0,
-                    n.shred_version.unwrap_or(0),
-                    Version::default(),
-                );
+                let version = n
+                    .version
+                    .as_deref()
+                    .and_then(parse_semver_version)
+                    .unwrap_or_default();
+                let mut ci = ContactInfo::new(n.pubkey, 0, n.shred_version.unwrap_or(0), version);
                 if let Some(s) = n.gossip.and_then(|v| v.parse().ok()) {
                     ci.set_socket(SocketKind::Gossip, s);
                 }
@@ -161,4 +161,13 @@ impl LeaderScheduleTracker {
             })
             .collect()
     }
+}
+
+fn parse_semver_version(s: &str) -> Option<Version> {
+    let mut parts = s.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch_part = parts.next()?.split('-').next()?;
+    let patch = patch_part.parse().ok()?;
+    Some(Version::new(major, minor, patch))
 }

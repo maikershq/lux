@@ -1,6 +1,7 @@
 //! Lightweight UDP Gossip CRDS spy (Ping/Pong + partitioned CrdsFilter PullRequests).
 
 use std::{
+    collections::HashSet,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -209,6 +210,7 @@ async fn run_gossip_loop(
     let mut seed: u64 = 0;
     let bucket_count = 1u64 << config.mask_bits.min(16);
     let mut prune_tick = tokio::time::interval(Duration::from_secs(30));
+    let mut authed_peers: HashSet<SocketAddr> = HashSet::new();
 
     loop {
         tokio::select! {
@@ -226,12 +228,22 @@ async fn run_gossip_loop(
                         targets.push(peer);
                     }
                 }
+                // After Ping/Pong auth succeeds, burst 8 buckets/tick during cold bootstrap so
+                // even 1-node localnets cover all 64 CrdsFilter buckets in < 1s.
                 for target in targets {
-                    let filter = CrdsFilter::empty_with_mask(config.mask_bits, seed % bucket_count);
-                    seed = seed.wrapping_add(1);
-                    let pkt = Protocol::PullRequest(filter, caller.clone()).to_bytes();
-                    if let Err(err) = socket.send_to(&pkt, target).await {
-                        trace!(%target, %err, "gossip pull send failed");
+                    let buckets = if table.len() < 4 && authed_peers.contains(&target) {
+                        8
+                    } else {
+                        1
+                    };
+                    for _ in 0..buckets {
+                        let filter =
+                            CrdsFilter::empty_with_mask(config.mask_bits, seed % bucket_count);
+                        seed = seed.wrapping_add(1);
+                        let pkt = Protocol::PullRequest(filter, caller.clone()).to_bytes();
+                        if let Err(err) = socket.send_to(&pkt, target).await {
+                            trace!(%target, %err, "gossip pull send failed");
+                        }
                     }
                 }
             }
@@ -243,12 +255,15 @@ async fn run_gossip_loop(
             }
             recv = socket.recv_from(&mut buf) => {
                 let Ok((n, from)) = recv else { continue };
-                handle_gossip_packet(&socket, &keypair, &table, config.verify_signatures, &buf[..n], from).await;
+                if handle_gossip_packet(&socket, &keypair, &table, config.verify_signatures, &buf[..n], from).await {
+                    authed_peers.insert(from);
+                }
             }
         }
     }
 }
 
+/// Returns `true` if a valid Ping challenge was answered (peer is now Ping/Pong-authenticated).
 async fn handle_gossip_packet(
     socket: &UdpSocket,
     keypair: &Keypair,
@@ -256,10 +271,10 @@ async fn handle_gossip_packet(
     verify_sigs: bool,
     bytes: &[u8],
     from: SocketAddr,
-) {
+) -> bool {
     let Ok(proto) = Protocol::from_bytes(bytes) else {
         trace!(%from, len = bytes.len(), "ignored undecodable gossip packet");
-        return;
+        return false;
     };
     match proto {
         Protocol::PingMessage(ping) => {
@@ -268,6 +283,7 @@ async fn handle_gossip_packet(
                 let pkt = Protocol::PongMessage(pong).to_bytes();
                 let _ = socket.send_to(&pkt, from).await;
                 trace!(%from, "replied gossip pong");
+                return true;
             }
         }
         Protocol::PullResponse(_, values) | Protocol::PushMessage(_, values) => {
@@ -288,4 +304,5 @@ async fn handle_gossip_packet(
         }
         Protocol::PullRequest(_, _) | Protocol::PruneMessage(_) | Protocol::PongMessage(_) => {}
     }
+    false
 }
