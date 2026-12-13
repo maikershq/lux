@@ -18,7 +18,7 @@ AI-agent browsing map for `solana-light`.
 
 | Document | Description |
 | --- | --- |
-| *(Pending initial release validation)* | Live `solana-test-validator 3.0.15` validation and benchmark story will be added upon completion of the client and CLI build. |
+| [Bootstrap and live validation](./stories/01a270f9d05d7216-bootstrap-and-live-validation.md) | Live `solana-test-validator 3.0.15` and Mainnet-Beta validation report, measured footprint and latency benchmarks, protocol bugs caught, and known limits. |
 
 ## Other docs
 
