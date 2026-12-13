@@ -24,4 +24,5 @@ AI-agent browsing map for `solana-light`.
 
 | Document | Description |
 | --- | --- |
+| [Solana light client landscape audit](./01a27139aa9a7f86-solana-light-client-landscape.md) | Dec 2026 X, GitHub, and SIMD audit of existing Solana light-client attempts and the six protocol/economic causes behind the gap. |
 | [Architecture decision log](./decisions.md) | Records key protocol, dependency, and architectural choices with supporting evidence, rejected alternatives, and reversal triggers. |
