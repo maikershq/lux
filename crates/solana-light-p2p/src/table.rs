@@ -35,6 +35,7 @@ pub struct PeerSummary {
     pub tpu_forwards_quic: Option<SocketAddr>,
     pub serve_repair: Option<SocketAddr>,
     pub rpc: Option<SocketAddr>,
+    pub rpc_pubsub: Option<SocketAddr>,
     pub tvu: Option<SocketAddr>,
 }
 
@@ -165,6 +166,24 @@ impl ClusterTable {
         urls
     }
 
+    /// Returns globally routable WebSocket PubSub (`rpc_pubsub`) endpoints advertised in Gossip,
+    /// applying the same SSRF public-IP filter as `public_rpc_urls`.
+    pub fn public_ws_urls(&self) -> Vec<String> {
+        let mut urls: Vec<String> = self
+            .peers
+            .iter()
+            .filter_map(|r| {
+                r.contact
+                    .socket(SocketKind::RpcPubsub)
+                    .filter(|addr| is_public_ip(addr.ip()))
+                    .map(|addr| format!("ws://{addr}"))
+            })
+            .collect();
+        urls.sort();
+        urls.dedup();
+        urls
+    }
+
     pub fn summaries(&self) -> Vec<PeerSummary> {
         let mut out: Vec<PeerSummary> = self
             .peers
@@ -183,6 +202,7 @@ impl ClusterTable {
                     tpu_forwards_quic: c.socket(SocketKind::TpuForwardsQuic),
                     serve_repair: c.socket(SocketKind::ServeRepair),
                     rpc: c.socket(SocketKind::Rpc),
+                    rpc_pubsub: c.socket(SocketKind::RpcPubsub),
                     tvu: c.socket(SocketKind::Tvu),
                 }
             })

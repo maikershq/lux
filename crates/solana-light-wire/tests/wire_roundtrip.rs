@@ -206,3 +206,63 @@ fn ed25519_tls_cert_roundtrip_and_sni() {
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 40)), 8009);
     assert_eq!(quic_server_name(addr), "192.0.2.40.8009.sol");
 }
+
+#[test]
+fn alpenglow_block_component_markers_and_trailing_padding() {
+    use solana_light_wire::{
+        block_component::{BlockComponent, BlockMarker, decode_block_component},
+        codec::WireWriter,
+    };
+
+    // 1. EntryBatch followed by trailing garbage/padding bytes (must be ignored).
+    let entry = Entry {
+        num_hashes: 7,
+        hash: Hash::new([0x55; 32]),
+        transactions: vec![],
+    };
+    let mut padded = Entry::encode_vec(std::slice::from_ref(&entry));
+    padded.extend_from_slice(&[0xff, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33]);
+    let decoded = decode_block_component(&padded).unwrap();
+    assert_eq!(decoded, BlockComponent::EntryBatch(vec![entry]));
+
+    // 2. BlockHeaderV1 marker (entry_count=0, version=1, variant=1, inner_ver=1).
+    let parent_id = Hash::new([0x33; 32]);
+    let mut hdr = WireWriter::new();
+    hdr.write_u64(0);
+    hdr.write_u16(1); // VersionedBlockMarker::V1
+    hdr.write_u8(1); // BlockMarkerV1::BlockHeader
+    hdr.write_u16(1 + 8 + 32);
+    hdr.write_u8(1); // VersionedBlockHeader::V1
+    hdr.write_u64(481_162_090);
+    hdr.write_hash(&parent_id);
+    match decode_block_component(&hdr.into_bytes()).unwrap() {
+        BlockComponent::Marker(BlockMarker::BlockHeader(h)) => {
+            assert_eq!(h.parent_slot, 481_162_090);
+            assert_eq!(h.parent_block_id, parent_id);
+        }
+        other => panic!("expected BlockHeader, got {other:?}"),
+    }
+
+    // 3. BlockFooterV1 marker (entry_count=0, version=1, variant=0, inner_ver=1).
+    let bank_hash = Hash::new([0x77; 32]);
+    let ua = b"agave/4.5.0";
+    let mut ftr = WireWriter::new();
+    ftr.write_u64(0);
+    ftr.write_u16(1);
+    ftr.write_u8(0); // BlockMarkerV1::BlockFooter
+    ftr.write_u16((1 + 32 + 8 + 1 + ua.len() + 3) as u16);
+    ftr.write_u8(1); // VersionedBlockFooter::V1
+    ftr.write_hash(&bank_hash);
+    ftr.write_u64(1_765_000_000_000);
+    ftr.write_u8(ua.len() as u8);
+    ftr.write_bytes(ua);
+    ftr.write_bytes(&[0, 0, 0]); // None for 3 optional certs
+    match decode_block_component(&ftr.into_bytes()).unwrap() {
+        BlockComponent::Marker(BlockMarker::BlockFooter(f)) => {
+            assert_eq!(f.bank_hash, bank_hash);
+            assert_eq!(f.producer_time_nanos, 1_765_000_000_000);
+            assert_eq!(f.user_agent, "agave/4.5.0");
+        }
+        other => panic!("expected BlockFooter, got {other:?}"),
+    }
+}
