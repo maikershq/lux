@@ -2,16 +2,21 @@
 
 pub mod client;
 pub mod config;
+mod pool;
 
 pub use client::{HealthSnapshot, SolanaLightClient};
 pub use config::{ClusterPreset, LightClientConfig};
 pub use solana_light_p2p::{repair::ReassembledBlock, table::PeerSummary};
 pub use solana_light_read::{
     AccountData, Commitment, DataSlice, ReadError, ReadOptions, cache::ReadMetricsSnapshot,
-    router::EndpointSnapshot,
+    engine::VatActiveSetRankMap, router::EndpointSnapshot,
 };
 pub use solana_light_tpu::{schedule::LeaderTarget, writer::SendReport};
-pub use solana_light_wire::types::{Hash, Keypair, Pubkey, Signature};
+pub use solana_light_wire::{
+    bls::{CertVerificationReport, FinalizationKind},
+    tx::TxV1Config,
+    types::{Hash, Keypair, Pubkey, Signature},
+};
 
 use thiserror::Error;
 

@@ -6,7 +6,7 @@ use std::{
 };
 
 use base64::Engine as _;
-use serde_json::json;
+use serde_json::{Value, json};
 use solana_light_client::{Commitment, DataSlice, Keypair, Pubkey, ReadOptions, SolanaLightClient};
 
 pub fn load_keypair(path: &Path) -> Result<Keypair, String> {
@@ -171,6 +171,7 @@ pub async fn cmd_shreds(
     client: &SolanaLightClient,
     slot: u64,
     timeout_secs: u64,
+    verify_cert: bool,
 ) -> Result<(), String> {
     let _ = client
         .wait_for_gossip_peers(1, Duration::from_secs(3))
@@ -190,6 +191,27 @@ pub async fn cmd_shreds(
         .await
         .map_err(|e| e.to_string())?;
     let tx_count = block.transactions().count();
+    let final_cert_meta = block.final_cert.as_ref().map(|c| {
+        json!({
+            "slot": c.slot,
+            "block_id": c.block_id.to_string(),
+            "kind": if c.notar_aggregate.is_some() { "slow" } else { "fast" },
+        })
+    });
+    let cert_verification = if verify_cert {
+        Some(
+            client
+                .verify_block_finalization_cert(&block)
+                .await
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
+    let cert_verified = cert_verification
+        .as_ref()
+        .and_then(|opt| opt.as_ref())
+        .is_some();
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
@@ -202,6 +224,9 @@ pub async fn cmd_shreds(
             "parent_block_id": block.parent_block_id.map(|h| h.to_string()),
             "bank_hash": block.bank_hash.map(|h| h.to_string()),
             "user_agent": block.user_agent,
+            "final_cert": final_cert_meta,
+            "cert_verified": if verify_cert { Value::Bool(cert_verified) } else { Value::Null },
+            "cert_verification": cert_verification.flatten(),
         }))
         .unwrap()
     );
@@ -234,13 +259,27 @@ pub async fn cmd_transfer(
     keypair_path: &Path,
     to: Pubkey,
     lamports: u64,
+    use_v1: bool,
+    v1_config: solana_light_client::TxV1Config,
     timeout_secs: u64,
 ) -> Result<(), String> {
     let payer = load_keypair(keypair_path)?;
-    let report = client
-        .transfer_sol(&payer, to, lamports, Duration::from_secs(timeout_secs))
-        .await
-        .map_err(|e| e.to_string())?;
+    let report = if use_v1 {
+        client
+            .transfer_sol_v1(
+                &payer,
+                to,
+                lamports,
+                v1_config,
+                Duration::from_secs(timeout_secs),
+            )
+            .await
+    } else {
+        client
+            .transfer_sol(&payer, to, lamports, Duration::from_secs(timeout_secs))
+            .await
+    }
+    .map_err(|e| e.to_string())?;
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
     Ok(())
 }

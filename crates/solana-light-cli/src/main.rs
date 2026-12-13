@@ -98,11 +98,14 @@ enum Command {
     Balance { pubkey: Pubkey },
     /// Fetch recent blockhash (from shred PoH cache or short-TTL RPC cache).
     Blockhash,
-    /// Fetch raw Merkle shreds over UDP ServeRepair, FEC-recover, and decode Entries + PoH blockhash.
+    /// Fetch raw Merkle shreds over UDP ServeRepair, FEC-recover, and decode Entries + Alpenglow metadata.
     Shreds {
         slot: u64,
         #[arg(long, default_value_t = 6)]
         timeout_secs: u64,
+        /// Cryptographically verify the Alpenglow BLS12-381 BlockFinalizationCert via getVatActiveSetRankMap.
+        #[arg(long)]
+        verify_cert: bool,
     },
     /// Send a base64-encoded signed transaction directly to the current leader over mTLS QUIC.
     Send {
@@ -121,6 +124,15 @@ enum Command {
         to: Pubkey,
         #[arg(long)]
         lamports: u64,
+        /// Transaction wire format (`v1` SIMD-0385 or `legacy`; defaults to `v1` on mainnet/devnet/testnet, `legacy` on localnet).
+        #[arg(long)]
+        tx_version: Option<String>,
+        /// Total priority fee in lamports for Transaction V1 inline `TransactionConfigMask`.
+        #[arg(long)]
+        priority_fee_lamports: Option<u64>,
+        /// Compute unit limit for Transaction V1 inline `TransactionConfigMask` (default 1000).
+        #[arg(long)]
+        compute_unit_limit: Option<u32>,
         #[arg(long, default_value_t = 15)]
         timeout_secs: u64,
     },
@@ -206,9 +218,11 @@ async fn run(cli: Cli) -> Result<(), String> {
         } => commands::cmd_accounts(&client, &pubkeys, offset, length).await,
         Command::Balance { pubkey } => commands::cmd_balance(&client, pubkey).await,
         Command::Blockhash => commands::cmd_blockhash(&client).await,
-        Command::Shreds { slot, timeout_secs } => {
-            commands::cmd_shreds(&client, slot, timeout_secs).await
-        }
+        Command::Shreds {
+            slot,
+            timeout_secs,
+            verify_cert,
+        } => commands::cmd_shreds(&client, slot, timeout_secs, verify_cert).await,
         Command::Send {
             tx_base64,
             confirm,
@@ -218,8 +232,36 @@ async fn run(cli: Cli) -> Result<(), String> {
             keypair,
             to,
             lamports,
+            tx_version,
+            priority_fee_lamports,
+            compute_unit_limit,
             timeout_secs,
-        } => commands::cmd_transfer(&client, &keypair, to, lamports, timeout_secs).await,
+        } => {
+            let use_v1 = match tx_version.as_deref() {
+                Some("v1" | "1") => true,
+                Some("legacy" | "0") => false,
+                Some(other) => {
+                    return Err(format!(
+                        "unsupported --tx-version: {other} (use v1 or legacy)"
+                    ));
+                }
+                None => preset != ClusterPreset::Localnet,
+            };
+            commands::cmd_transfer(
+                &client,
+                &keypair,
+                to,
+                lamports,
+                use_v1,
+                solana_light_client::TxV1Config {
+                    priority_fee_lamports,
+                    compute_unit_limit,
+                    ..solana_light_client::TxV1Config::default()
+                },
+                timeout_secs,
+            )
+            .await
+        }
         Command::Bench {
             accounts,
             iterations,
