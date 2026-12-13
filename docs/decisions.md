@@ -38,3 +38,10 @@ status: active
 - **Evidence**: Live Mainnet-Beta Gossip probing (Dec 13, 2026) discovered `49` advertised public RPCs in 8 s (`3,769` total peers in 10 s), yielding `5` fresh open validators (`lag 0–2` slots, `34.2–35.9 ms` `getMultipleAccounts(base64+zstd)` RTT) while also exposing restricted nodes (`91.242.214.213:8899` allowed `getSlot` but blocked `getMultipleAccounts`) and non-routable loopback advertisements (`127.0.0.1:7211`).
 - **Rejected alternative**: Blindly adding every Gossip-advertised `SocketKind::Rpc` address without probing (causes high error rates on closed/restricted ports and exposes single-peer spoofing risk).
 - **Reversal trigger**: If Solana adds compact protocol-level single-account state proofs, replace multi-peer `--quorum` with direct cryptographic proof verification.
+
+## 2026-12-13 — Direct `blst` Dependency for Alpenglow BLS12-381 Verification
+
+- **Decision**: Depend directly on `blst` (`0.3`, `min_pk` module) inside `solana-light-wire` for Alpenglow `BlockFinalizationCert` verification rather than pulling `solana-bls-signatures`, `blstrs`, `rayon`, and `solana-signer-store`.
+- **Evidence**: `solana-bls-signatures` is a thin wrapper over `blst`/`blstrs` using standard IETF `BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_` DST, 48-byte G1 compressed pubkeys, and 96-byte G2 compressed signatures. Using `blst` directly adds minimal transitive dependencies and keeps the stripped release binary compact while remaining 100% cryptographically identical to Agave `bls-cert-verify`.
+- **Rejected alternative**: Pulling `solana-bls-signatures` + `agave-votor-messages` + `solana-signer-store` (re-introduces Solana SDK dependency bloat).
+- **Reversal trigger**: If Solana transitions consensus certificates to Quantumglow post-quantum signatures (2027), add the new PQ verifier module alongside `bls.rs`.
