@@ -175,6 +175,16 @@ pub async fn cmd_shreds(
     let _ = client
         .wait_for_gossip_peers(1, Duration::from_secs(3))
         .await;
+    // On public clusters, briefly wait for a handful of ServeRepair peers for multi-peer striping.
+    let repair_peers = client.cluster_table().serve_repair_peers();
+    if repair_peers
+        .first()
+        .is_some_and(|(_, addr)| !addr.ip().is_loopback())
+    {
+        let _ = client
+            .wait_for_gossip_peers(32, Duration::from_secs(2))
+            .await;
+    }
     let block = client
         .fetch_slot_block(slot, Duration::from_secs(timeout_secs))
         .await
@@ -188,6 +198,10 @@ pub async fn cmd_shreds(
             "entries": block.entries.len(),
             "transactions": tx_count,
             "poh_blockhash": block.blockhash.map(|h| h.to_string()),
+            "parent_slot": block.parent_slot,
+            "parent_block_id": block.parent_block_id.map(|h| h.to_string()),
+            "bank_hash": block.bank_hash.map(|h| h.to_string()),
+            "user_agent": block.user_agent,
         }))
         .unwrap()
     );

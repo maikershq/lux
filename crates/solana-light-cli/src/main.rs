@@ -36,9 +36,17 @@ struct Cli {
     #[arg(long)]
     no_gossip: bool,
 
-    /// Automatically add Gossip-discovered public RPC peers to the hedged read pool.
+    /// Automatically probe and add Gossip-discovered public RPC peers to the hedged read pool.
     #[arg(long)]
     discover_rpcs: bool,
+
+    /// Zero-provider P2P Swarm mode: clears preset RPC/WS URLs and uses only verified Gossip validator peers.
+    #[arg(long, env = "SOLANA_LIGHT_P2P_POOL")]
+    p2p_pool: bool,
+
+    /// Number of agreeing independent RPC endpoints required for account reads (`>=2` defeats single-peer spoofing).
+    #[arg(long, default_value_t = 1, env = "SOLANA_LIGHT_QUORUM")]
+    quorum: usize,
 
     /// Optional Solana JSON keypair path for mTLS TPU QUIC identity (use staked keypair for SWQoS).
     #[arg(long)]
@@ -152,6 +160,9 @@ async fn run(cli: Cli) -> Result<(), String> {
         .map_err(|e: solana_light_client::ClientError| e.to_string())?;
     let mut cfg = LightClientConfig::from_preset(preset);
 
+    if cli.p2p_pool {
+        cfg.enable_p2p_pool();
+    }
     if !cli.rpc_urls.is_empty() {
         cfg.rpc_urls = cli.rpc_urls;
     }
@@ -164,7 +175,10 @@ async fn run(cli: Cli) -> Result<(), String> {
     if cli.no_gossip {
         cfg.enable_gossip = false;
     }
-    cfg.discover_gossip_rpcs = cli.discover_rpcs;
+    if cli.discover_rpcs {
+        cfg.discover_gossip_rpcs = true;
+    }
+    cfg.read.quorum = cli.quorum.max(1);
     cfg.tpu.fanout_leaders = cli.fanout;
     cfg.tpu.rpc_fallback = cli.rpc_fallback;
     if let Some(id_path) = cli.identity {

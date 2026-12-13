@@ -40,6 +40,10 @@ pub struct LightClientConfig {
     pub gossip_entrypoints: Vec<String>,
     pub enable_gossip: bool,
     pub discover_gossip_rpcs: bool,
+    /// Zero-provider mode: clears preset RPC/WS URLs and actively probes open Gossip validator peers.
+    pub p2p_pool: bool,
+    /// Maximum wait during `connect()` to bootstrap verified Gossip RPC peers in `p2p_pool` mode.
+    pub p2p_bootstrap_timeout: Duration,
     pub shred_version: u16,
     pub gossip_pull_interval: Duration,
     pub read: ReadConfig,
@@ -47,6 +51,15 @@ pub struct LightClientConfig {
 }
 
 impl LightClientConfig {
+    /// Configures zero-provider Gossip Swarm mode (0 hardcoded/paid RPC or WS URLs).
+    pub fn enable_p2p_pool(&mut self) {
+        self.p2p_pool = true;
+        self.enable_gossip = true;
+        self.discover_gossip_rpcs = true;
+        self.rpc_urls.clear();
+        self.ws_url = None;
+        self.gossip_pull_interval = Duration::from_millis(120);
+    }
     pub fn from_preset(preset: ClusterPreset) -> Self {
         match preset {
             ClusterPreset::Localnet => Self::localnet(),
@@ -63,6 +76,8 @@ impl LightClientConfig {
             gossip_entrypoints: vec!["127.0.0.1:8001".into()],
             enable_gossip: true,
             discover_gossip_rpcs: false,
+            p2p_pool: false,
+            p2p_bootstrap_timeout: Duration::from_secs(12),
             shred_version: 0,
             gossip_pull_interval: Duration::from_millis(150),
             read: ReadConfig::default(),
@@ -80,6 +95,8 @@ impl LightClientConfig {
             ],
             enable_gossip: true,
             discover_gossip_rpcs: false,
+            p2p_pool: false,
+            p2p_bootstrap_timeout: Duration::from_secs(12),
             shred_version: 0,
             gossip_pull_interval: Duration::from_millis(250),
             read: ReadConfig::default(),
@@ -97,6 +114,8 @@ impl LightClientConfig {
             ],
             enable_gossip: true,
             discover_gossip_rpcs: false,
+            p2p_pool: false,
+            p2p_bootstrap_timeout: Duration::from_secs(12),
             shred_version: 0,
             gossip_pull_interval: Duration::from_millis(250),
             read: ReadConfig::default(),
@@ -115,6 +134,8 @@ impl LightClientConfig {
             ],
             enable_gossip: true,
             discover_gossip_rpcs: false,
+            p2p_pool: false,
+            p2p_bootstrap_timeout: Duration::from_secs(12),
             shred_version: 0,
             gossip_pull_interval: Duration::from_millis(250),
             read: ReadConfig::default(),
