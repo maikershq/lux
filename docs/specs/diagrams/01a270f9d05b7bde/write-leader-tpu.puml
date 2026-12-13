@@ -1,0 +1,36 @@
+@startuml write-leader-tpu
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam defaultFontName sans-serif
+skinparam defaultFontSize 13
+
+participant "Caller" as Caller
+participant "LeaderWriter\n(solana-light-tpu)" as Writer
+participant "LeaderSchedule\n+ SlotClock" as Sched
+participant "Gossip / Cluster\nContactInfo" as Contacts
+participant "QuicTpuPool\n(quinn Ed25519 mTLS)" as Pool
+participant "Current & Next K\nLeaders (tpu_quic)" as Leaders
+participant "Optional RPC\nFallback" as Fallback
+
+Caller -> Writer : send_transaction(raw_tx_bytes)
+Writer -> Sched : upcoming_leaders(current_slot, fanout=4)
+Sched --> Writer : [L0, L1, L2, L3] pubkeys
+Writer -> Contacts : resolve_tpu_quic([L0..L3])
+Contacts --> Writer : [SocketAddr...]
+
+loop For each leader L_i in fanout (parallel)
+  Writer -> Pool : send_uni(addr, raw_tx_bytes)
+  note over Pool : Reuse pre-warmed QUIC conn\nALPN="solana-tpu"\nEd25519 self-signed X.509
+  Pool -> Leaders : QUIC Uni-Stream (tx bytes)
+end
+
+alt Confirmed before expiry
+  Leaders --> Caller : Included in block
+else Unstaked SWQoS drop / timeout
+  Writer -> Sched : Refresh current leaders & retry\n(or send tpu_forwards_quic / RPC fallback)
+  opt fallback_rpc enabled
+    Writer -> Fallback : sendTransaction(skipPreflight=true)
+  end
+end
+@enduml
