@@ -1473,6 +1473,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "solana-light-tpu"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "dashmap",
+ "quinn",
+ "rustls",
+ "serde",
+ "serde_json",
+ "solana-light-p2p",
+ "solana-light-read",
+ "solana-light-wire",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "solana-light-wire"
 version = "0.1.0"
 dependencies = [
