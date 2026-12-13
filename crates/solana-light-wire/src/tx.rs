@@ -1,7 +1,7 @@
 //! Solana Entry and VersionedTransaction binary codecs plus lightweight SystemProgram transfer builder.
 
 use crate::{
-    WireError, WireResult,
+    WireResult,
     codec::{WireReader, WireWriter},
     types::{Hash, Keypair, Pubkey, SYSTEM_PROGRAM_ID, Signature},
 };
@@ -211,34 +211,13 @@ fn write_raw_tx_fields(
     }
 }
 
-/// Decodes one or more consecutive bincode-serialized `Vec<Entry>` frames from reassembled shred payloads.
+/// Decodes a `DATA_COMPLETE` `BlockComponent` payload, returning its `Entry` list
+/// (or an empty `Vec` if the segment is an Alpenglow `BlockMarker`).
 pub fn decode_entries(payload: &[u8]) -> WireResult<Vec<Entry>> {
-    let mut r = WireReader::new(payload);
-    let mut all = Vec::new();
-    while r.remaining() >= 8 {
-        let count = r.read_vec_len(100_000)?;
-        if count == 0 {
-            continue;
-        }
-        for _ in 0..count {
-            let num_hashes = r.read_u64()?;
-            let hash = r.read_hash()?;
-            let tx_count = r.read_vec_len(50_000)?;
-            let mut transactions = Vec::with_capacity(tx_count);
-            for _ in 0..tx_count {
-                transactions.push(read_versioned_tx(&mut r)?);
-            }
-            all.push(Entry {
-                num_hashes,
-                hash,
-                transactions,
-            });
-        }
+    match crate::block_component::decode_block_component(payload)? {
+        crate::block_component::BlockComponent::EntryBatch(entries) => Ok(entries),
+        crate::block_component::BlockComponent::Marker(_) => Ok(Vec::new()),
     }
-    if all.is_empty() && !payload.is_empty() {
-        return Err(WireError::InvalidShred("no entries decoded".into()));
-    }
-    Ok(all)
 }
 
 /// Builds and signs a canonical Solana legacy `SystemProgram::Transfer` transaction.

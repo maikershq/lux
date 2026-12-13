@@ -1,5 +1,6 @@
 //! Zero-bloat Solana wire codecs and cryptographic primitives.
 
+pub mod block_component;
 pub mod codec;
 pub mod gossip;
 pub mod repair;

@@ -218,10 +218,18 @@ fn public_rpc_urls_filters_non_routable_and_ssrf_addresses() {
         let pk = Keypair::generate().pubkey();
         let mut ci = ContactInfo::new(pk, 1, 50093, Version::default());
         ci.set_socket(SocketKind::Rpc, SocketAddr::new(ip, port));
+        ci.set_socket(
+            SocketKind::RpcPubsub,
+            SocketAddr::new(ip, port.saturating_add(1)),
+        );
         table.upsert_contact(ci);
     }
     assert_eq!(
         table.public_rpc_urls(),
         vec!["http://45.134.108.222:8899".to_string()]
+    );
+    assert_eq!(
+        table.public_ws_urls(),
+        vec!["ws://45.134.108.222:8900".to_string()]
     );
 }
