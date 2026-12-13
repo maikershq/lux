@@ -24,3 +24,10 @@ status: active
 - **Evidence**: Pulling Agave client/gossip/ledger crates imports 450+ transitive crates, native `rocksdb`/`openssl`, multi-minute builds, and 50–100+ MB binaries, contradicting the super-light client goal. Local `solana-test-validator 3.0.15` allows live byte-for-byte wire verification against real Agave.
 - **Rejected alternative**: Wrapping `solana-client` + `solana-tpu-client-next` + `solana-gossip`.
 - **Reversal trigger**: If an upcoming Solana hard fork introduces an opaque wire format change whose maintenance cost exceeds wrapping a small isolated Anza wire crate (such as a standalone `agave-shred-wire-format` with minimal dependencies).
+
+## 2026-12-13 — Dual Agave v3.0 + v4.0/Alpenglow Wire Compatibility
+
+- **Decision**: Support both Agave v3.0 (`solana-test-validator 3.0.15`, legacy CRDS variants `0..=13`, unchained+chained Merkle shreds) and Agave v4.0/Alpenglow wire formats (`ContactInfo` v2 `SOCKET_TAG_ALPENGLOW = 13`, `CrdsData` variants `10..=11`, pinned chained Merkle tags `0x66`/`0x76`/`0x96`/`0xb6`).
+- **Evidence**: Landscape audit (`docs/01a27139aa9a7f86-solana-light-client-landscape.md`) verified Alpenglow went live on Solana mainnet in Oct 2026 while local test tooling (`solana-test-validator 3.0.15`) and transitional clusters still emit v3.0 CRDS records.
+- **Rejected alternative**: Supporting only Agave v4.0 `CrdsData` (would fail decoding mixed-version `PullResponse` batches and local `solana-test-validator 3.0.15` gossip responses).
+- **Reversal trigger**: Once local `solana-test-validator` and all public clusters fully drop v3.0 CRDS variants, `gossip_skip.rs` can be pruned.
