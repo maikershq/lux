@@ -367,7 +367,21 @@ async fn probe_and_seed_pool(
         }
     }
     if !read.has_ws() {
-        let ws_candidates = table.public_ws_urls();
+        let mut ws_candidates = table.public_ws_urls();
+        if ws_candidates.is_empty() {
+            // Many open validators advertise `rpc` (e.g. :8899) while running PubSub on port+1 (:8900).
+            for ep in read.endpoints() {
+                if let Some(host_port) = ep.url.strip_prefix("http://")
+                    && let Ok(sock) = host_port.parse::<SocketAddr>()
+                {
+                    ws_candidates.push(format!(
+                        "ws://{}:{}",
+                        sock.ip(),
+                        sock.port().saturating_add(1)
+                    ));
+                }
+            }
+        }
         if let Some(ws_url) = probe_reachable_ws(&ws_candidates, Duration::from_millis(1200)).await
         {
             read.attach_ws(ws_url);

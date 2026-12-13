@@ -70,13 +70,22 @@ pub fn decode_block_component(payload: &[u8]) -> WireResult<BlockComponent> {
         return Err(WireError::PacketTooLarge(count));
     }
     let mut entries = Vec::with_capacity(count.min(4096));
-    for _ in 0..count {
+    for ei in 0..count {
         let num_hashes = r.read_u64()?;
         let hash = r.read_hash()?;
         let tx_count = r.read_vec_len(50_000)?;
         let mut transactions = Vec::with_capacity(tx_count.min(1024));
-        for _ in 0..tx_count {
-            transactions.push(read_versioned_tx(&mut r)?);
+        for ti in 0..tx_count {
+            let tx_pos = r.position();
+            let tx = read_versioned_tx(&mut r).map_err(|e| {
+                let rem = r.remaining_slice();
+                let preview = &rem[..rem.len().min(24)];
+                WireError::InvalidShred(format!(
+                    "entry {ei}/{count} tx {ti}/{tx_count} at pos={tx_pos}/{} ({e}) next={preview:02x?}",
+                    payload.len()
+                ))
+            })?;
+            transactions.push(tx);
         }
         entries.push(Entry {
             num_hashes,
