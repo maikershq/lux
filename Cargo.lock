@@ -1010,6 +1010,107 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "lux-cli"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bs58",
+ "clap",
+ "lux-client",
+ "lux-wire",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zstd 0.13.6",
+]
+
+[[package]]
+name = "lux-client"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "lux-p2p",
+ "lux-read",
+ "lux-tpu",
+ "lux-wire",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "zstd 0.13.6",
+]
+
+[[package]]
+name = "lux-p2p"
+version = "0.1.0"
+dependencies = [
+ "dashmap",
+ "lux-wire",
+ "serde",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "lux-read"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bs58",
+ "dashmap",
+ "futures-util",
+ "lux-wire",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "zstd 0.13.6",
+]
+
+[[package]]
+name = "lux-tpu"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "dashmap",
+ "lux-p2p",
+ "lux-read",
+ "lux-wire",
+ "quinn",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "lux-wire"
+version = "0.1.0"
+dependencies = [
+ "blst",
+ "bs58",
+ "ed25519-dalek",
+ "rand 0.8.8",
+ "reed-solomon-erasure",
+ "serde",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1666,107 +1767,6 @@ checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "solana-light-cli"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "bs58",
- "clap",
- "reqwest",
- "serde",
- "serde_json",
- "solana-light-client",
- "solana-light-wire",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "zstd 0.13.6",
-]
-
-[[package]]
-name = "solana-light-client"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "serde",
- "serde_json",
- "solana-light-p2p",
- "solana-light-read",
- "solana-light-tpu",
- "solana-light-wire",
- "thiserror",
- "tokio",
- "tracing",
- "zstd 0.13.6",
-]
-
-[[package]]
-name = "solana-light-p2p"
-version = "0.1.0"
-dependencies = [
- "dashmap",
- "serde",
- "solana-light-wire",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "solana-light-read"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "bs58",
- "dashmap",
- "futures-util",
- "reqwest",
- "serde",
- "serde_json",
- "solana-light-wire",
- "thiserror",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "zstd 0.13.6",
-]
-
-[[package]]
-name = "solana-light-tpu"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "dashmap",
- "quinn",
- "rustls",
- "serde",
- "serde_json",
- "solana-light-p2p",
- "solana-light-read",
- "solana-light-wire",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "solana-light-wire"
-version = "0.1.0"
-dependencies = [
- "blst",
- "bs58",
- "ed25519-dalek",
- "rand 0.8.8",
- "reed-solomon-erasure",
- "serde",
- "sha2",
- "thiserror",
 ]
 
 [[package]]

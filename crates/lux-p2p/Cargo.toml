@@ -1,0 +1,14 @@
+[package]
+name = "lux-p2p"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Super-light Solana UDP Gossip spy and ServeRepair Merkle shred client"
+
+[dependencies]
+dashmap.workspace = true
+serde.workspace = true
+lux-wire = { path = "../lux-wire" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

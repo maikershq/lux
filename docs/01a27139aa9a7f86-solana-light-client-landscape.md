@@ -40,6 +40,6 @@ As of December 2026, **no production trust-minimized general-purpose Solana ligh
 5. **Unstaked P2P hostility**: Stake-weighted Turbine places unstaked peers on lossy leaf layers; `serve_repair` rate-limits unstaked peers; SWQoS throttles unstaked TPU QUIC connections.
 6. **Incentive gap**: Wallets and apps accept managed RPC trust, leaving pure light-client maintainers without direct revenue unless they pivot to validators, MEV, or paid RPC/streaming infrastructure.
 
-## Strategic Consequence for `solana-light`
+## Strategic Consequence for `lux`
 
-This audit validates `solana-light`'s hybrid architecture: instead of chasing unprovable single-account Merkle proofs, `solana-light` delivers what Solana actually supports at minimal footprint — native P2P Gossip + Repair/Shred decoding, an aggressively optimized read plane (micro-batch coalescing, `base64+zstd`, `dataSlice`, slot-aware LRU cache, WS invalidation, EWMA multi-RPC hedging), and direct current-leader mTLS TPU QUIC writes, while keeping wire codecs compatible with both Agave v3.0 and v4.0/Alpenglow.
+This audit validates `lux`'s hybrid architecture: instead of chasing unprovable single-account Merkle proofs, `lux` delivers what Solana actually supports at minimal footprint — native P2P Gossip + Repair/Shred decoding, an aggressively optimized read plane (micro-batch coalescing, `base64+zstd`, `dataSlice`, slot-aware LRU cache, WS invalidation, EWMA multi-RPC hedging), and direct current-leader mTLS TPU QUIC writes, while keeping wire codecs compatible with both Agave v3.0 and v4.0/Alpenglow.

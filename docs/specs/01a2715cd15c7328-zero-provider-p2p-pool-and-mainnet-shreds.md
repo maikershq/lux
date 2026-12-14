@@ -8,9 +8,9 @@ status: active
 
 ## Problem and Goal
 
-Running `solana-light` against Solana Mainnet-Beta previously defaulted to the rate-limited Solana Foundation RPC (`https://api.mainnet-beta.solana.com`), left Gossip RPC discovery off by default without capability/freshness probing, and failed to decode live Mainnet-Beta Agave 4.5.0/Alpenglow `ServeRepair` blocks because Agave 4.x encodes `BlockComponent` frames (`entry_count == 0` -> `VersionedBlockMarker` TLV) and trailing shred padding inside `DATA_COMPLETE` batches.
+Running `lux` against Solana Mainnet-Beta previously defaulted to the rate-limited Solana Foundation RPC (`https://api.mainnet-beta.solana.com`), left Gossip RPC discovery off by default without capability/freshness probing, and failed to decode live Mainnet-Beta Agave 4.5.0/Alpenglow `ServeRepair` blocks because Agave 4.x encodes `BlockComponent` frames (`entry_count == 0` -> `VersionedBlockMarker` TLV) and trailing shred padding inside `DATA_COMPLETE` batches.
 
-This spec adds three capabilities so `solana-light` connects directly to the live Solana network with **zero paid RPC provider and zero API keys**:
+This spec adds three capabilities so `lux` connects directly to the live Solana network with **zero paid RPC provider and zero API keys**:
 
 1. **Zero-Provider Gossip Swarm (`--p2p-pool`)**: Bootstraps with zero configured RPC/WS URLs, discovers live public validator `rpc` and `rpc_pubsub` endpoints straight from UDP Gossip (SSRF-filtered to globally routable IPs), actively probes each peer for `getMultipleAccounts(base64+zstd)` support and tip slot freshness (`max_slot - slot <= 32`), attaches a reachable Gossip WebSocket for `slotSubscribe` invalidation, and load-spreads + tail-hedges across all healthy discovered validators (preventing single-node rate-limit exhaustion).
 2. **Anti-Spoof Quorum Verification (`--quorum N`)**: When `quorum >= 2`, dispatches account batches concurrently to `N` distinct healthy endpoints (with optional tiebreaker peer if available) and requires identical `(lamports, owner, executable, data)` across agreeing peers so a single rogue open validator cannot spoof account state.
@@ -31,7 +31,7 @@ This diagram shows how `--p2p-pool` discovers and verifies open validator RPC/WS
 
 ## Protocol Specifications
 
-### Agave 4.x / Alpenglow `BlockComponent` (`solana-light-wire::block_component`)
+### Agave 4.x / Alpenglow `BlockComponent` (`lux-wire::block_component`)
 
 Each `DATA_COMPLETE` shred segment encodes **one** `BlockComponent` (trailing padding bytes after the component are ignored):
 - Read `entry_count: u64` (LE):
@@ -45,13 +45,13 @@ Each `DATA_COMPLETE` shred segment encodes **one** `BlockComponent` (trailing pa
       - `BlockFooter` (`0`): `inner_version: u8 == 1`, `bank_hash: Hash`, `producer_time_nanos: u64`, `ua_len: u8`, `user_agent: [u8; ua_len]` (followed by optional finalization/reward certs).
       - Unrecognized `marker_version` or `variant_id`: parsed as `BlockMarker::Unknown` without failing block assembly.
 
-### Active Gossip RPC & WS Capability Prober (`solana-light-read::discovery`)
+### Active Gossip RPC & WS Capability Prober (`lux-read::discovery`)
 
 - **Probe payload**: `getMultipleAccounts(["11111111111111111111111111111111", "SysvarC1ock11111111111111111111111111111111"], { encoding: "base64+zstd", commitment: "confirmed" })` with `2.5 s` timeout, bounded to `32` concurrent probes.
 - **Admission filter**: HTTP 200, valid JSON-RPC `result.value` array of length 2, numeric `result.context.slot`, and `tip_slot - peer_slot <= 32` (where `tip_slot` is the maximum slot observed across responding peers).
 - **WS discovery**: Pairs verified RPC hosts (or SSRF-filtered `ClusterTable::public_ws_urls()`) with fast TCP reachability checks (`1.5 s` timeout) and attaches the lowest-latency reachable `ws://` peer to `WsInvalidator`.
 
-### Load-Spreading & Quorum Routing (`solana-light-read::router`, `coalescer`, `engine`)
+### Load-Spreading & Quorum Routing (`lux-read::router`, `coalescer`, `engine`)
 
 - **EWMA Load-Spreading (`quorum == 1`)**: Among healthy endpoints within `1.5x` of the fastest endpoint's EWMA latency (capped at top 4 peers), rotate the primary endpoint using an atomic round-robin counter while preserving tail-latency hedging to the next distinct healthy peer.
 - **Anti-Spoof Quorum (`quorum >= 2`)**:
@@ -59,7 +59,7 @@ Each `DATA_COMPLETE` shred segment encodes **one** `BlockComponent` (trailing pa
   - Normalize each `Option<AccountData>` by `(lamports, owner, executable, data)` (ignoring `rent_epoch` variance).
   - If `>= quorum` distinct endpoints return identical normalized account lists, accept and return the result with the highest `context.slot`. Otherwise return `ReadError::QuorumMismatch`.
 
-### Local `jsonParsed` Decoding, `getTokenSupply`, and Rate-Limit Passthrough (`solana-light-cli`)
+### Local `jsonParsed` Decoding, `getTokenSupply`, and Rate-Limit Passthrough (`lux-cli`)
 
 - `getAccountInfo` and `getMultipleAccounts` with `encoding: "jsonParsed"` decode SPL Token and Token-2022 Mint (82 B) and Token Account (165 B) layouts locally over the coalesced/cached/quorum read path (`json_parsed.rs`), resolving token mint decimals via cached `getMultipleAccounts` and transparently falling back to `raw_json_rpc` for non-SPL program accounts.
 - `getTokenSupply` reads the Mint account through the coalesced/cached/quorum path and returns exact `amount`, `decimals`, `uiAmount`, and `uiAmountString`.
@@ -68,8 +68,8 @@ Each `DATA_COMPLETE` shred segment encodes **one** `BlockComponent` (trailing pa
 
 ## Acceptance Criteria
 
-1. `solana-light-wire` decodes Agave v3.0 `Vec<Entry>`, trailing-padded `EntryBatch`, and Agave 4.x/Alpenglow `BlockHeaderV1`, `BlockFooterV1`, `UpdateParentV1`, and unknown TLV markers with deterministic unit tests.
-2. `solana-light-p2p` exposes SSRF-filtered `public_ws_urls()`, stripes `ServeRepair` across multiple peers, and decodes a live Mainnet-Beta Agave 4.5.0 slot over pure UDP (`--rpc "" --ws ""`) with exact PoH `blockhash` matching RPC `getBlock(slot, confirmed)`.
-3. `solana-light-read` capability prober rejects restricted/unreachable/stale endpoints and admits fast `base64+zstd` endpoints; EWMA load-spreading distributes calls across healthy peers; `--quorum 2` rejects a mocked lying RPC peer and passes when 2 of 3 peers agree.
-4. `solana-light-cli` exposes `--p2p-pool` and `--quorum <N>`, bootstraps live on Mainnet-Beta with **zero configured RPC URLs**, completes live `balance`/`account` reads (with `--quorum 2`), and runs `serve` with auto-discovered Gossip RPC/WS pool.
+1. `lux-wire` decodes Agave v3.0 `Vec<Entry>`, trailing-padded `EntryBatch`, and Agave 4.x/Alpenglow `BlockHeaderV1`, `BlockFooterV1`, `UpdateParentV1`, and unknown TLV markers with deterministic unit tests.
+2. `lux-p2p` exposes SSRF-filtered `public_ws_urls()`, stripes `ServeRepair` across multiple peers, and decodes a live Mainnet-Beta Agave 4.5.0 slot over pure UDP (`--rpc "" --ws ""`) with exact PoH `blockhash` matching RPC `getBlock(slot, confirmed)`.
+3. `lux-read` capability prober rejects restricted/unreachable/stale endpoints and admits fast `base64+zstd` endpoints; EWMA load-spreading distributes calls across healthy peers; `--quorum 2` rejects a mocked lying RPC peer and passes when 2 of 3 peers agree.
+4. `lux-cli` exposes `--p2p-pool` and `--quorum <N>`, bootstraps live on Mainnet-Beta with **zero configured RPC URLs**, completes live `balance`/`account` reads (with `--quorum 2`), and runs `serve` with auto-discovered Gossip RPC/WS pool.
 5. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` pass with all `.rs` files `< 420 LOC`.

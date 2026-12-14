@@ -8,7 +8,7 @@ status: active
 
 ## 2026-12-13 — Hybrid P2P + Read-Optimized Engine with Direct TPU QUIC Writes
 
-- **Decision**: Implement `solana-light` as a hybrid Rust workspace combining native UDP Gossip + Repair/Shred P2P protocols, a read-optimized multi-source HTTP/2+zstd+WS caching/coalescing/hedging engine, and direct mTLS QUIC leader writes (`ALPN = "solana-tpu"`).
+- **Decision**: Implement `lux` as a hybrid Rust workspace combining native UDP Gossip + Repair/Shred P2P protocols, a read-optimized multi-source HTTP/2+zstd+WS caching/coalescing/hedging engine, and direct mTLS QUIC leader writes (`ALPN = "solana-tpu"`).
 - **Evidence**:
   - Verified against Agave upstream (`anza-xyz/agave` `gossip/`, `core/src/repair/`, `shred/wire-format/`, `tls-utils/`) and Solana SIMD-0215 (Accounts Lattice Hash).
   - Solana has no compact single-account Merkle state proof (SIMD-0052 closed, SIMD-0064 stagnant, SIMD-0215 uses homomorphic lattice hashing); shreds contain only input transactions and PoH hashes, not post-execution account state.
@@ -16,11 +16,11 @@ status: active
 - **Rejected alternatives**:
   - *Pure P2P RPC-less light node*: Cannot serve live tip `getAccountInfo`, logs, or tx execution status without running a 256–512 GB SVM validator; unstaked Turbine leaves suffer high mainnet packet loss.
   - *Pure RPC-only SDK without P2P*: Misses live Gossip cluster topology, Gossip public-RPC discovery, and zero-RPC shred/PoH blockhash ingestion.
-- **Reversal trigger**: If Solana activates a protocol-level compact account-inclusion proof SIMD or verifiable remote state commitment, add a native trustless state-proof verifier directly into `solana-light-p2p` / `solana-light-read`.
+- **Reversal trigger**: If Solana activates a protocol-level compact account-inclusion proof SIMD or verifiable remote state commitment, add a native trustless state-proof verifier directly into `lux-p2p` / `lux-read`.
 
 ## 2026-12-13 — Zero-Bloat Pure Rust Wire Crates Instead of Agave Monolith Dependencies
 
-- **Decision**: Implement Solana Gossip, Repair, Merkle Shred, Entry/Transaction, and Ed25519 X.509 TLS codecs natively in `solana-light-wire` using minimal Rust crates (`ed25519-dalek`, `sha2`, `bs58`, `quinn`, `rustls` with `ring`, `reed-solomon-erasure`) rather than depending on `solana-gossip`, `solana-client`, `solana-ledger`, or `solana-runtime`.
+- **Decision**: Implement Solana Gossip, Repair, Merkle Shred, Entry/Transaction, and Ed25519 X.509 TLS codecs natively in `lux-wire` using minimal Rust crates (`ed25519-dalek`, `sha2`, `bs58`, `quinn`, `rustls` with `ring`, `reed-solomon-erasure`) rather than depending on `solana-gossip`, `solana-client`, `solana-ledger`, or `solana-runtime`.
 - **Evidence**: Pulling Agave client/gossip/ledger crates imports 450+ transitive crates, native `rocksdb`/`openssl`, multi-minute builds, and 50–100+ MB binaries, contradicting the super-light client goal. Local `solana-test-validator 3.0.15` allows live byte-for-byte wire verification against real Agave.
 - **Rejected alternative**: Wrapping `solana-client` + `solana-tpu-client-next` + `solana-gossip`.
 - **Reversal trigger**: If an upcoming Solana hard fork introduces an opaque wire format change whose maintenance cost exceeds wrapping a small isolated Anza wire crate (such as a standalone `agave-shred-wire-format` with minimal dependencies).
@@ -30,7 +30,7 @@ status: active
 - **Decision**: Support both Agave v3.0 (`solana-test-validator 3.0.15`, legacy CRDS variants `0..=13`, unchained+chained Merkle shreds) and Agave v4.0/Alpenglow wire formats (`ContactInfo` v2 `SOCKET_TAG_ALPENGLOW = 13`, `CrdsData` variants `10..=11`, pinned chained Merkle tags `0x66`/`0x76`/`0x96`/`0xb6`).
 - **Evidence**: Landscape audit (`docs/01a27139aa9a7f86-solana-light-client-landscape.md`) verified Alpenglow went live on Solana mainnet in Oct 2026 while local test tooling (`solana-test-validator 3.0.15`) and transitional clusters still emit v3.0 CRDS records.
 - **Rejected alternative**: Supporting only Agave v4.0 `CrdsData` (would fail decoding mixed-version `PullResponse` batches and local `solana-test-validator 3.0.15` gossip responses).
-- **Reversal trigger**: Once local `solana-test-validator` and all public clusters fully drop v3.0 CRDS variants, `crates/solana-light-wire/src/gossip/legacy.rs` can be pruned.
+- **Reversal trigger**: Once local `solana-test-validator` and all public clusters fully drop v3.0 CRDS variants, `crates/lux-wire/src/gossip/legacy.rs` can be pruned.
 
 ## 2026-12-13 — Active Gossip Capability Probing and Multi-Peer Quorum for Zero-Provider Reads
 
@@ -41,7 +41,7 @@ status: active
 
 ## 2026-12-13 — Direct `blst` Dependency for Alpenglow BLS12-381 Verification
 
-- **Decision**: Depend directly on `blst` (`0.3`, `min_pk` module) inside `solana-light-wire` for Alpenglow `BlockFinalizationCert` verification rather than pulling `solana-bls-signatures`, `blstrs`, `rayon`, and `solana-signer-store`.
+- **Decision**: Depend directly on `blst` (`0.3`, `min_pk` module) inside `lux-wire` for Alpenglow `BlockFinalizationCert` verification rather than pulling `solana-bls-signatures`, `blstrs`, `rayon`, and `solana-signer-store`.
 - **Evidence**: `solana-bls-signatures` is a thin wrapper over `blst`/`blstrs` using standard IETF `BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_` DST, 48-byte G1 compressed pubkeys, and 96-byte G2 compressed signatures. Using `blst` directly adds minimal transitive dependencies and keeps the stripped release binary compact while remaining 100% cryptographically identical to Agave `bls-cert-verify`.
 - **Rejected alternative**: Pulling `solana-bls-signatures` + `agave-votor-messages` + `solana-signer-store` (re-introduces Solana SDK dependency bloat).
 - **Reversal trigger**: If Solana transitions consensus certificates to Quantumglow post-quantum signatures (2027), add the new PQ verifier module alongside `bls.rs`.

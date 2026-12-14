@@ -1,0 +1,16 @@
+[package]
+name = "lux-wire"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-bloat Solana wire codecs, crypto primitives, Gossip CRDS, Repair, Merkle Shreds, and Ed25519 X.509 TLS generation"
+
+[dependencies]
+blst.workspace = true
+bs58.workspace = true
+ed25519-dalek.workspace = true
+rand.workspace = true
+reed-solomon-erasure.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true

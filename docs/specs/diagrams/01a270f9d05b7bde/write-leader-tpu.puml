@@ -6,7 +6,7 @@ skinparam defaultFontName sans-serif
 skinparam defaultFontSize 13
 
 participant "Caller" as Caller
-participant "LeaderWriter\n(solana-light-tpu)" as Writer
+participant "LeaderWriter\n(lux-tpu)" as Writer
 participant "LeaderSchedule\n+ SlotClock" as Sched
 participant "Gossip / Cluster\nContactInfo" as Contacts
 participant "QuicTpuPool\n(quinn Ed25519 mTLS)" as Pool
