@@ -2,7 +2,7 @@
 id: 01a271d18a4f7b02
 date: 2026-12-14
 type: spec
-status: in_progress
+status: validated
 ---
 
 # Frontier Optimizations Spec (Phases 1–3)
@@ -41,13 +41,13 @@ Cross-referencing December 2026 Solana SIMDs (`SIMD-0742`, `SIMD-0525`, `SIMD-03
 
 ## Phase 3 — P2P Hardening, DoubleZero Multicast & Proxy Expansion (`lux-p2p`, `lux-cli`)
 
-1. **Eclipse-resistant Gossip + `SO_RCVBUF` + Linux `recvmmsg` + batched Ed25519 CRDS (`lux-p2p`)**:
-   - Replace deterministic `.take(8)` peer selection with randomized `/24`-IPv4-subnet-diverse sampling, bump advertised Gossip `Version` to `4.5.0`, enable `ed25519-dalek` `verify_batch` (with per-item fallback), and set `2–4 MiB` UDP socket buffers (`socket2`) + Linux `recvmmsg` batching.
-2. **Shred Merkle-chain verification + passive DoubleZero UDP multicast (`lux-p2p`)**:
-   - Verify `chained_merkle_root` continuity across FEC sets and optional leader Ed25519 shred signatures in `repair.rs`.
-   - Add passive UDP multicast shred listener (`join_multicast_v4`) feeding straight into `FecSetAssembler` + `BlockComponent` + `EpochBlsKeyset`.
+1. **Eclipse-resistant Gossip + `SO_RCVBUF` + burst UDP drain + batched Ed25519 CRDS (`lux-p2p`)**:
+   - Replace deterministic `.take(8)` peer selection with randomized `/24`-IPv4-subnet-diverse sampling, bump advertised Gossip `Version` to `4.5.0`, enable `ed25519-dalek` `verify_batch` (with per-item fallback), and set `4 MiB` UDP socket buffers (`socket2`) + non-blocking multi-datagram burst draining (`recv_burst`).
+2. **Shred `chained_merkle_root` verification + passive DoubleZero UDP multicast (`lux-p2p`)**:
+   - Enforce `chained_merkle_root` consistency across data and coding shreds within each FEC set in shared `SlotAssembler` (per-shred Ed25519 Merkle root proof reconstruction left as optional future hardening since finalized blocks are already authenticated via Alpenglow BLS12-381 `BlockFinalizationCert`).
+   - Add passive UDP multicast shred listener (`MulticastShredListener::join` / `bind_unicast`) feeding straight into `SlotAssembler` + `FecSetAssembler` + `BlockComponent` + `EpochBlsKeyset`.
 3. **Expanded local `jsonParsed` & `base64+zstd` passthrough (`lux-cli`)**:
-   - Extend local `jsonParsed` decoding to Token-2022 extensions, Nonce, and AddressLookupTable accounts and honor client `base64+zstd` encoding directly from cache.
+   - Extend local `jsonParsed` decoding to System Nonce (`80 B`, initialized & uninitialized) and AddressLookupTable (`ALT`) accounts alongside SPL Token / Token-2022 mints & accounts, and honor client `base64+zstd` and `base58` encoding directly from cache.
 
 ## Acceptance Criteria
 

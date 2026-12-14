@@ -8,17 +8,17 @@
 
 **Light as light.** *Solana without the weight.*
 
-![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange) ![Binary 6.52 MiB](https://img.shields.io/badge/release%20binary-6.52%20MiB-blue) ![License MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-lightgrey) ![Status Validated](https://img.shields.io/badge/status-mainnet%20validated-brightgreen)
+![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange) ![Binary 7.03 MiB](https://img.shields.io/badge/release%20binary-7.03%20MiB-blue) ![License MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-lightgrey) ![Status Validated](https://img.shields.io/badge/status-mainnet%20validated-brightgreen)
 
 Super-light Solana client in Rust optimized for low-latency, low-bandwidth data reads, with native UDP Gossip + Repair/Shred capabilities and direct current-leader mTLS QUIC transaction writes.
 
 ## Why lux
 
-- **Zero Agave monolith bloat**: Pure Rust wire codecs (`lux-wire`, plus direct `blst` for BLS12-381) instead of pulling `solana-runtime`, `solana-ledger`, `solana-gossip`, `solana-client`, or `rocksdb`. Ships as a single **6.52 MiB** stripped release binary supporting Legacy, v0, and `SIMD-0385` Transaction V1 (`0x81`, inline priority fee/CU config, up to `4,096` bytes).
-- **Zero-provider Gossip Swarm (`--p2p-pool`) + Anti-Spoof Quorum (`--quorum N`)**: Optionally runs with zero hardcoded or paid RPC URLs by discovering open validator `rpc`/`rpc_pubsub` peers from UDP Gossip (SSRF-filtered to globally routable IPs), actively probing `getMultipleAccounts(base64+zstd)` capability and tip freshness (`<= 32` slots lag), load-spreading across healthy peers, and cross-verifying account state across `N` independent validators.
-- **Read-optimized data plane**: Micro-batch request coalescing (`getAccountInfo` -> `getMultipleAccounts`), automatic `base64+zstd` wire compression, zero-byte balance reads (`dataSlice {0, 0}`), slot-aware bounded LRU caching with WebSocket (`slotSubscribe`/`accountSubscribe`) invalidation, and EWMA latency-scored, circuit-broken, tail-hedged routing.
-- **Native P2P control and Alpenglow BLS-verified shred plane**: Live UDP Gossip CRDS spy with automatic TCP `ip_echo` `shred_version` discovery (`ContactInfo` v2, `SnapshotHashes`, `tpu_quic`, `serve_repair`, and public RPC discovery — Agave `3.0.x`, `4.x`, and `5.0` compatible) plus multi-peer striped UDP `serve_repair` Merkle shred fetching, Reed-Solomon FEC recovery, Agave 4.x `BlockComponent` decoding, and cryptographic BLS12-381 `BlockFinalizationCert` verification via `getVatActiveSetRankMap`.
-- **Direct current-leader writes**: Pre-warmed mTLS QUIC (`quinn` + `rustls` RFC 8410 Ed25519 self-signed X.509 cert, ALPN `solana-tpu`) streaming Legacy/v0/TxV1 transactions straight to current and upcoming leaders (`tpu_quic`), with `150 ms` Alpenglow confirmation polling, leader-rotation fanout, optional staked `--identity` keypair for SWQoS, and optional `tpu_forwards_quic` or RPC fallback.
+- **Zero Agave monolith bloat**: Pure Rust wire codecs (`lux-wire`, plus direct `blst` for BLS12-381) instead of pulling `solana-runtime`, `solana-ledger`, `solana-gossip`, `solana-client`, or `rocksdb`. Ships as a single **7.03 MiB** stripped release binary supporting Legacy, v0, and `SIMD-0385` / `SIMD-0742` Transaction V1 (`0x81`, inline priority fee/CU config, up to `8,192` bytes, zero-copy signature extraction).
+- **Zero-provider Gossip Swarm (`--p2p-pool`) + Anti-Spoof Quorum (`--quorum N`)**: Optionally runs with zero hardcoded or paid RPC URLs by discovering open validator `rpc`/`rpc_pubsub` peers from UDP Gossip (SSRF-filtered to globally routable IPs), actively probing `getMultipleAccounts(base64+zstd)` capability and tip freshness (`<= 32` slots lag), load-spreading across healthy peers, and cross-verifying account state and `getVatActiveSetRankMap` across `N` independent validators with PARP equivocation slashing.
+- **Read-optimized data plane**: Micro-batch request coalescing (`getAccountInfo` -> `getMultipleAccounts`), automatic `base64+zstd` wire compression, local `jsonParsed` decoding (SPL Token / Token-2022, System Nonce, AddressLookupTable) and cached `base64+zstd` proxy passthrough, zero-byte balance reads (`dataSlice {0, 0}`), lock-free-hit NSDI'24 **SIEVE** byte-weighted caching (`Arc<AccountData>`, local slice serving, $O(1)$ WS pubkey invalidation), and pre-serialized `Bytes` adaptive p90 tail-hedged routing (`<= 10%` hedge budget).
+- **Native P2P control and Alpenglow BLS-verified shred plane**: Eclipse-resistant `/24`-diverse UDP Gossip CRDS spy (`4 MiB` tuned UDP buffers, `recv_burst`, batch Ed25519 CRDS verification, TCP `ip_echo` `shred_version` discovery, Agave `3.0.x`–`5.0` & Firedancer compatible), multi-peer striped UDP `serve_repair` + passive DoubleZero/TVU UDP multicast shred ingestion (`MulticastShredListener`), per-FEC `chained_merkle_root` consistency checks, cached `simd-accel` $GF(2^8)$ Reed-Solomon FEC recovery, Agave 4.x `BlockComponent` decoding, and epoch-cached BLS12-381 `BlockFinalizationCert` verification (aggregate-PK subtraction + shared pairing).
+- **Direct current-leader writes**: Agave `tpu-client-next`-tuned mTLS QUIC (`quinn` + `rustls` RFC 8410 Ed25519 self-signed X.509 cert, ALPN `solana-tpu`, `send_fairness(false)`, `128 * 1_232` initial cwnd, zero-copy `write_chunk`), zero-HTTP-RTT calibrated local `SlotClock` (`SIMD-0525` compatible), continuous `1.2 s` background leader pre-warming, WS `signatureSubscribe` raced against `150 ms` fallback polling, optional staked `--identity` keypair for SWQoS, and optional `tpu_forwards_quic` or RPC fallback.
 
 ## Measured Performance and Footprint
 
@@ -26,7 +26,7 @@ Measured on Apple Silicon (`arm64`, macOS `27.0.1`) against `solana-test-validat
 
 | Metric | Measured Value | Scope |
 | --- | --- | --- |
-| Release binary size | `6,836,064 bytes` (`6.52 MiB`) | `cargo build --release --bin lux` (`lto = "thin"`, `strip = "symbols"`, includes `blst`) |
+| Release binary size | `7,370,800 bytes` (`7.03 MiB`) | `cargo build --release --bin lux` (`lto = "thin"`, `strip = "symbols"`, includes `blst`, `simd-accel` RS, batch Ed25519, SIEVE, multicast) |
 | Live Mainnet Alpenglow BLS finality proof | `cert_verified: true` (`413` validators, `82.17%` stake = `340.47M SOL`) | Live Mainnet slot `481,175,087` (`shreds --verify-cert`, `BlockFinalizationCert` Fast Finalization) |
 | Live Mainnet `--p2p-pool` daemon RSS | `24,992 KB` (`24.4 MiB`) | `3,770` Gossip peers + `5` probed open RPCs (`36.88 ms` fastest) + `4` live QUIC leader sessions + `--quorum 2` |
 | Pure UDP Mainnet-Beta Gossip | `1,009` peers in `5 s` (`3,769` in `10 s`) | Zero RPC calls (`--cluster mainnet --rpc "" --ws ""`) |
@@ -64,7 +64,7 @@ Measured on Apple Silicon (`arm64`, macOS `27.0.1`) against `solana-test-validat
 Requires Rust `1.88+`.
 
 ```bash
-# Build stripped release binary (~6.52 MiB)
+# Build stripped release binary (~7.03 MiB)
 cargo build --release --bin lux
 
 # Run full workspace tests and lint checks
@@ -175,11 +175,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - [Architecture and Protocol Spec](docs/specs/01a270f9d05b7bde-architecture-and-protocol.md) (with PlantUML system context, read pipeline, and leader write diagrams)
 - [Zero-Provider P2P Pool and Mainnet Shreds Spec](docs/specs/01a2715cd15c7328-zero-provider-p2p-pool-and-mainnet-shreds.md)
 - [Agave v4.5 TxV1, Alpenglow BLS Verification, and Fast Confirm Spec](docs/specs/01a2717e432870f9-txv1-alpenglow-bls-and-fast-confirm.md)
+- [Frontier Optimizations Spec (Phases 1–3)](docs/specs/01a271d18a4f7b02-frontier-optimizations.md)
 - [Hardware Requirements vs Current Solana Clients](docs/01a27155f12f7e64-hardware-requirements-comparison.md)
 - [Bootstrap and Live Validation Story](docs/stories/01a270f9d05d7216-bootstrap-and-live-validation.md)
 - [Live Mainnet `--p2p-pool` and Alpenglow Shreds Validation Story](docs/stories/01a271683fd470b9-mainnet-p2p-pool-and-alpenglow-shreds.md)
 - [Agave v4.5 TxV1 and Live Alpenglow BLS12-381 Finality Validation Story](docs/stories/01a271852bc17915-agave-v45-txv1-and-alpenglow-bls-verification.md)
 - [Production Sidecar Rollout: Local `jsonParsed`, `429` Passthrough, and 7.97 MB Container](docs/stories/01a2719b8d2f74a3-production-sidecar-jsonparsed-and-429.md)
+- [Frontier Optimizations Validation Story (Phases 1–3)](docs/stories/01a271d9e4c17a04-frontier-optimizations-validation.md)
 - [Solana Light Client Landscape Audit (Dec 2026)](docs/01a27139aa9a7f86-solana-light-client-landscape.md)
 - [Brand Identity Guidelines](docs/01a271c49e8a7012-brand-identity.md) (`assets/brand/` vector pack, tokens, 3x3 board, and `1280x640` social card)
 - [Architecture Decision Log](docs/decisions.md)
