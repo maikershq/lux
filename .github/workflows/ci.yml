@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    name: Format, Clippy, Tests & LOC Guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run workspace tests
+        run: cargo test --workspace
+      - name: Enforce <420 LOC per Rust file
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          over = [
+              (len(p.read_text().splitlines()), str(p))
+              for p in pathlib.Path("crates").rglob("*.rs")
+              if len(p.read_text().splitlines()) >= 420
+          ]
+          if over:
+              print("Files >= 420 LOC:", over)
+              sys.exit(1)
+          print("All Rust source files are strictly under 420 LOC.")
+          PY
+
+  release-size:
+    name: Release Binary Size (<8 MiB)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build stripped release binary
+        run: cargo build --release --bin lux
+      - name: Verify binary size budget
+        run: |
+          size=$(stat -c %s target/release/lux)
+          mib=$(python3 -c "print(f'{${size} / 1048576:.2f}')")
+          echo "Stripped release binary: ${size} bytes (${mib} MiB)" | tee -a "$GITHUB_STEP_SUMMARY"
+          ./target/release/lux --version
+          if [ "$size" -ge 8388608 ]; then
+            echo "Binary exceeded 8 MiB budget (${size} bytes)" >&2
+            exit 1
+          fi

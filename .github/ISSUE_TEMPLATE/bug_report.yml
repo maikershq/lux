@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a protocol, read-engine, QUIC write, or CLI proxy bug in lux
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Crate / Area
+      options:
+        - lux-wire (codecs, TxV1, FEC, BLS12-381)
+        - lux-p2p (Gossip, ServeRepair, multicast)
+        - lux-read (SIEVE cache, coalescing, hedging, quorum)
+        - lux-tpu (SlotClock, leader schedule, mTLS QUIC)
+        - lux-client / lux-cli (proxy daemon, jsonParsed, CLI)
+    validations:
+      required: true
+  - type: input
+    id: cluster
+    attributes:
+      label: Cluster & lux command
+      placeholder: "e.g. mainnet, ./target/release/lux --p2p-pool --quorum 2 serve"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce & logs
+      placeholder: Paste exact command, OS/Rust version, and stderr output.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true

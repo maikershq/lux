@@ -1,0 +1,24 @@
+name: Feature or SIMD proposal
+description: Suggest an optimization, SIMD wire update, or proxy capability
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Motivation / Problem
+      placeholder: Describe the latency, memory, protocol, or UX gap.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed design & references
+      placeholder: Link any relevant Solana SIMD, Agave PR, or paper.
+    validations:
+      required: true
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Footprint awareness
+      options:
+        - label: Compatible with <8 MiB stripped release binary and zero-Agave-monolith policy
