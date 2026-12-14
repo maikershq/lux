@@ -59,14 +59,36 @@ impl RpcFailure {
 }
 
 pub fn account_to_rpc_json(acc: &AccountData) -> Value {
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&acc.data);
+    account_to_rpc_json_encoded(acc, "base64")
+}
+
+pub fn account_to_rpc_json_encoded(acc: &AccountData, encoding: &str) -> Value {
+    let data = match encoding {
+        "base64+zstd" => match zstd::bulk::compress(&acc.data, 1) {
+            Ok(compressed) => {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(compressed);
+                json!([b64, "base64+zstd"])
+            }
+            Err(_) => {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(&acc.data);
+                json!([b64, "base64"])
+            }
+        },
+        "base58" if acc.data.len() <= 128 => {
+            json!([bs58::encode(&acc.data).into_string(), "base58"])
+        }
+        _ => {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&acc.data);
+            json!([b64, "base64"])
+        }
+    };
     json!({
         "lamports": acc.lamports,
         "owner": acc.owner.to_string(),
         "executable": acc.executable,
         "rentEpoch": acc.rent_epoch,
         "space": acc.space,
-        "data": [b64, "base64"],
+        "data": data,
     })
 }
 
@@ -94,8 +116,14 @@ pub fn parse_read_opts(cfg: Option<&Value>) -> ReadOptions {
     }
 }
 
+fn requested_encoding(cfg: Option<&Value>) -> &str {
+    cfg.and_then(|c| c.get("encoding"))
+        .and_then(Value::as_str)
+        .unwrap_or("base64")
+}
+
 fn is_json_parsed(cfg: Option<&Value>) -> bool {
-    cfg.and_then(|c| c.get("encoding")).and_then(Value::as_str) == Some("jsonParsed")
+    requested_encoding(cfg) == "jsonParsed"
 }
 
 async fn render_parsed_accounts(
@@ -230,9 +258,10 @@ async fn handle_account_info(client: &LuxClient, params: Value) -> Result<Value,
             .await
             .map_err(RpcFailure::from_client);
     }
+    let encoding = requested_encoding(params.get(1));
     Ok(json!({
         "context": { "slot": slot },
-        "value": acc.as_ref().map(account_to_rpc_json),
+        "value": acc.as_ref().map(|a| account_to_rpc_json_encoded(a, encoding)),
     }))
 }
 
@@ -260,9 +289,14 @@ async fn handle_multiple_accounts(client: &LuxClient, params: Value) -> Result<V
             .await
             .map_err(RpcFailure::from_client);
     }
+    let encoding = requested_encoding(params.get(1));
     let vals: Vec<Value> = accs
         .iter()
-        .map(|a| a.as_ref().map(account_to_rpc_json).unwrap_or(Value::Null))
+        .map(|a| {
+            a.as_ref()
+                .map(|acc| account_to_rpc_json_encoded(acc, encoding))
+                .unwrap_or(Value::Null)
+        })
         .collect();
     Ok(json!({ "context": { "slot": slot }, "value": vals }))
 }

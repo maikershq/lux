@@ -299,3 +299,31 @@ fn alpenglow_block_component_markers_and_trailing_padding() {
     assert_eq!(parsed_v1.instructions[0].data, vec![1, 2, 3, 4]);
     assert_eq!(parsed_v1.raw_bytes, v1_bytes);
 }
+
+#[test]
+fn crds_verify_batch_fast_path_and_mixed_fallback() {
+    let mut values: Vec<CrdsValue> = (0..4)
+        .map(|i| {
+            let kp = Keypair::generate();
+            let ci = ContactInfo::new(
+                kp.pubkey(),
+                1_700_000_000_000 + i,
+                50093,
+                Version::new(4, 5, 0),
+            );
+            CrdsValue::new_signed(CrdsData::ContactInfo(ci), &kp)
+        })
+        .collect();
+
+    assert_eq!(
+        CrdsValue::verify_batch(&values),
+        vec![true, true, true, true]
+    );
+
+    // Flip one bit in value #1's signature -> batch fails and per-item fallback isolates index 1.
+    values[1].signature.0[0] ^= 0x01;
+    assert_eq!(
+        CrdsValue::verify_batch(&values),
+        vec![true, false, true, true]
+    );
+}

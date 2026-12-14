@@ -1,6 +1,7 @@
 //! Lock-free cluster peer topology table populated by Gossip CRDS or RPC bootstrap.
 
 use std::{
+    collections::HashSet,
     net::{IpAddr, SocketAddr},
     sync::{
         Arc,
@@ -14,6 +15,7 @@ use lux_wire::{
     gossip::{ContactInfo, SnapshotHashes, SocketKind},
     types::Pubkey,
 };
+use rand::seq::SliceRandom;
 use serde::Serialize;
 
 /// Peer metadata observed in Gossip CRDS.
@@ -136,6 +138,47 @@ impl ClusterTable {
             .collect()
     }
 
+    /// Samples up to `max_peers` randomized gossip sockets, preferring distinct IPv4 `/24`
+    /// (or IPv6 `/48`) subnets first to prevent single-subnet Sybil eclipse of CRDS pulls.
+    pub fn sample_diverse_gossip_peers(
+        &self,
+        max_peers: usize,
+        exclude: SocketAddr,
+    ) -> Vec<SocketAddr> {
+        if max_peers == 0 {
+            return Vec::new();
+        }
+        let mut candidates: Vec<SocketAddr> = self
+            .peers
+            .iter()
+            .filter_map(|r| r.contact.socket(SocketKind::Gossip))
+            .filter(|&addr| addr != exclude)
+            .collect();
+        candidates.shuffle(&mut rand::thread_rng());
+
+        let mut selected = Vec::with_capacity(max_peers.min(candidates.len()));
+        let mut seen_subnets: HashSet<[u8; 6]> = HashSet::new();
+        let mut overflow = Vec::new();
+        for addr in candidates {
+            let prefix = subnet_key(addr.ip());
+            if seen_subnets.insert(prefix) {
+                selected.push(addr);
+                if selected.len() >= max_peers {
+                    return selected;
+                }
+            } else {
+                overflow.push(addr);
+            }
+        }
+        for addr in overflow {
+            if selected.len() >= max_peers {
+                break;
+            }
+            selected.push(addr);
+        }
+        selected
+    }
+
     pub fn serve_repair_peers(&self) -> Vec<(Pubkey, SocketAddr)> {
         self.peers
             .iter()
@@ -215,6 +258,22 @@ impl ClusterTable {
         let before = self.peers.len();
         self.peers.retain(|_, v| v.updated_at.elapsed() <= max_age);
         before.saturating_sub(self.peers.len())
+    }
+}
+
+fn subnet_key(ip: IpAddr) -> [u8; 6] {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            [4, o[0], o[1], o[2], 0, 0]
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return subnet_key(IpAddr::V4(mapped));
+            }
+            let o = v6.octets();
+            [6, o[0], o[1], o[2], o[3], o[4]]
+        }
     }
 }
 

@@ -1,8 +1,11 @@
 //! Native UDP Gossip spy and ServeRepair Merkle shred client for Solana.
 
 pub mod gossip;
+pub mod multicast;
 pub mod repair;
+pub mod shred_block;
 pub mod table;
+pub mod udp;
 
 use thiserror::Error;
 

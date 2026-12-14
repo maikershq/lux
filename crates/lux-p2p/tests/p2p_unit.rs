@@ -5,13 +5,15 @@ use std::{
 
 use lux_p2p::{
     gossip::{GossipConfig, GossipSpy},
+    multicast::MulticastShredListener,
     repair::RepairClient,
+    shred_block::SlotAssembler,
     table::ClusterTable,
 };
 use lux_wire::{
     codec::WireWriter,
     gossip::{ContactInfo, CrdsData, CrdsValue, Ping, Protocol, SocketKind, Version},
-    shred::build_test_fec_set,
+    shred::{ParsedShred, ShredVariant, build_test_fec_set},
     tx::{Entry, build_system_transfer, decode_versioned_tx},
     types::{Hash, Keypair},
 };
@@ -232,4 +234,99 @@ fn public_rpc_urls_filters_non_routable_and_ssrf_addresses() {
         table.public_ws_urls(),
         vec!["ws://45.134.108.222:8900".to_string()]
     );
+}
+
+#[test]
+fn sample_diverse_gossip_peers_resists_single_subnet_sybil_flood() {
+    let table = ClusterTable::new();
+    // 20 Sybil peers concentrated inside a single /24 subnet.
+    for host in 1..=20u8 {
+        let pk = Keypair::generate().pubkey();
+        let mut ci = ContactInfo::new(pk, 1, 50093, Version::new(4, 5, 0));
+        ci.set_socket(
+            SocketKind::Gossip,
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 1, 1, host)), 8001),
+        );
+        table.upsert_contact(ci);
+    }
+    // 4 honest peers across 4 distinct /24 subnets.
+    let honest_ips = [
+        Ipv4Addr::new(45, 1, 1, 1),
+        Ipv4Addr::new(46, 2, 1, 1),
+        Ipv4Addr::new(47, 3, 1, 1),
+        Ipv4Addr::new(48, 4, 1, 1),
+    ];
+    for ip in honest_ips {
+        let pk = Keypair::generate().pubkey();
+        let mut ci = ContactInfo::new(pk, 1, 50093, Version::new(4, 5, 0));
+        ci.set_socket(SocketKind::Gossip, SocketAddr::new(IpAddr::V4(ip), 8001));
+        table.upsert_contact(ci);
+    }
+
+    let exclude = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8001);
+    let sample = table.sample_diverse_gossip_peers(5, exclude);
+    assert_eq!(sample.len(), 5);
+    for ip in honest_ips {
+        assert!(
+            sample.contains(&SocketAddr::new(IpAddr::V4(ip), 8001)),
+            "must include distinct subnet peer {ip}"
+        );
+    }
+    let sybil_count = sample
+        .iter()
+        .filter(|a| matches!(a.ip(), IpAddr::V4(v4) if v4.octets()[0..3] == [10, 1, 1]))
+        .count();
+    assert_eq!(sybil_count, 1);
+}
+
+#[test]
+fn slot_assembler_rejects_mismatched_chained_merkle_root() {
+    let entry_bytes = Entry::encode_vec(&[Entry {
+        num_hashes: 3,
+        hash: Hash::new([0xAA; 32]),
+        transactions: vec![],
+    }]);
+    let shreds = build_test_fec_set(777, 0, &entry_bytes, 2, 2);
+
+    let mut asm = SlotAssembler::new(777);
+    assert!(asm.ingest(ParsedShred::parse(&shreds[0]).unwrap()));
+
+    // Tamper chained_merkle_root on shred #1 -> assembler must reject it.
+    let mut poisoned = shreds[1].clone();
+    let variant = ShredVariant::from_byte(poisoned[64]).unwrap();
+    poisoned[variant.end_of_body()] ^= 0xFF;
+    assert!(!asm.ingest(ParsedShred::parse(&poisoned).unwrap()));
+    assert!(!asm.is_complete());
+
+    // Valid coding shred recovers the missing data shred #1 and completes the slot.
+    assert!(asm.ingest(ParsedShred::parse(&shreds[2]).unwrap()));
+    assert!(asm.is_complete());
+    let block = asm.assemble().unwrap();
+    assert_eq!(block.blockhash, Some(Hash::new([0xAA; 32])));
+}
+
+#[tokio::test]
+async fn multicast_shred_listener_receives_and_recovers_block_over_udp() {
+    let mut listener =
+        MulticastShredListener::bind_unicast("127.0.0.1:0".parse().unwrap()).unwrap();
+    let dst = listener.local_addr().unwrap();
+
+    let final_poh = Hash::new([0xCC; 32]);
+    let entry_bytes = Entry::encode_vec(&[Entry {
+        num_hashes: 5,
+        hash: final_poh,
+        transactions: vec![],
+    }]);
+    let shreds = build_test_fec_set(1234, 0, &entry_bytes, 4, 2);
+
+    let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    // Send 3 data shreds (dropping #2) + 1 coding shred -> listener recovers via FEC.
+    for idx in [0usize, 1, 3, 4] {
+        sender.send_to(&shreds[idx], dst).await.unwrap();
+    }
+
+    let block = listener.next_block(Duration::from_secs(2)).await.unwrap();
+    assert_eq!(block.slot, 1234);
+    assert_eq!(block.blockhash, Some(final_poh));
+    assert_eq!(block.shred_count, 4);
 }

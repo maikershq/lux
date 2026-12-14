@@ -21,6 +21,7 @@ lux-wire = { path = "../lux-wire" }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+zstd.workspace = true
 
 [dev-dependencies]
 reqwest.workspace = true
