@@ -45,3 +45,16 @@ status: active
 - **Evidence**: `solana-bls-signatures` is a thin wrapper over `blst`/`blstrs` using standard IETF `BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_` DST, 48-byte G1 compressed pubkeys, and 96-byte G2 compressed signatures. Using `blst` directly adds minimal transitive dependencies and keeps the stripped release binary compact while remaining 100% cryptographically identical to Agave `bls-cert-verify`.
 - **Rejected alternative**: Pulling `solana-bls-signatures` + `agave-votor-messages` + `solana-signer-store` (re-introduces Solana SDK dependency bloat).
 - **Reversal trigger**: If Solana transitions consensus certificates to Quantumglow post-quantum signatures (2027), add the new PQ verifier module alongside `bls.rs`.
+
+## 2026-12-14 — Frontier Optimizations and Disproven Traps Rejected
+
+- **Decision**: Ship three research-backed optimization phases across `lux-wire`, `lux-p2p`, `lux-read`, `lux-tpu`, `lux-client`, and `lux-cli` (Agave `tpu-client-next` Quinn tuning, local dynamic `SlotClock`, WS `signatureSubscribe`, NSDI'24 SIEVE byte-weighted cache, epoch-cached BLS12-381 aggregate-PK subtraction + shared pairing, cached `GF(2^8)` SIMD Reed-Solomon, adaptive p90 hedging + PARP equivocation slashing, `/24`-diverse Gossip + batch Ed25519 + passive UDP multicast shreds + local Nonce/ALT/`base64+zstd` proxy), while explicitly rejecting three tempting but disproven changes.
+- **Evidence**:
+  - Live `anza-xyz/agave` `tpu-client-next/src/quic_networking.rs` (`#17070`, Nov 2026) sets `crypto.enable_early_data = false`, `send_fairness(false)`, `initial_window(128 * 1_232)`, `max_concurrent_{uni,bidi}_streams(0)`, and `datagram_receive_buffer_size(None)`.
+  - `SIMD-0742` raises TxV1 max wire size to `8,192` bytes; `SIMD-0525` drops slot durations toward `200 ms` (requiring a calibrated local `SlotClock` rather than hardcoded `400 ms` or per-send `getSlot` HTTP RTTs).
+  - NSDI'24 SIEVE (`arXiv:2306.03892`) cuts miss ratios over LRU with lock-free atomic visited bits on hits; `arXiv:2505.09222` shows unconstrained UDP GSO creates micro-burst loss on single-packet QUIC sends.
+- **Rejected alternatives (disproven traps)**:
+  - *TLS 1.3 / QUIC 0-RTT (`enable_early_data = true`)*: Agave `tpu-client-next` explicitly disables it (`#17070`), and replayable 0-RTT data is unsafe/ignored by validator TPU servers.
+  - *`reed-solomon-simd` (Leopard / $GF(2^{16})$)*: Uses $GF(2^{16})$ Cantor basis, which is wire-incompatible with Solana's $GF(2^8)$ Merkle shreds. Kept `reed-solomon-erasure` with `simd-accel` + cached codecs instead.
+  - *Unconstrained UDP GSO on single-tx QUIC writes*: Micro-bursts degrade pacing for individual transaction streams (`arXiv:2505.09222`).
+- **Reversal trigger**: Revisit `GF(2^16)` erasure coding or 0-RTT only if a future Solana SIMD changes shred Galois fields or validator TPU QUIC servers explicitly accept and require 0-RTT.
