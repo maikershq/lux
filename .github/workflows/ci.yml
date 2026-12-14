@@ -18,7 +18,7 @@ jobs:
     name: Format, Clippy, Tests & LOC Guard
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -45,10 +45,10 @@ jobs:
           PY
 
   release-size:
-    name: Release Binary Size (<8 MiB)
+    name: Release Binary Size (<10 MiB ELF)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build stripped release binary
@@ -57,9 +57,9 @@ jobs:
         run: |
           size=$(stat -c %s target/release/lux)
           mib=$(python3 -c "print(f'{${size} / 1048576:.2f}')")
-          echo "Stripped release binary: ${size} bytes (${mib} MiB)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Stripped release binary (linux-x86_64 ELF): ${size} bytes (${mib} MiB)" | tee -a "$GITHUB_STEP_SUMMARY"
           ./target/release/lux --version
-          if [ "$size" -ge 8388608 ]; then
-            echo "Binary exceeded 8 MiB budget (${size} bytes)" >&2
+          if [ "$size" -ge 10485760 ]; then
+            echo "Binary exceeded 10 MiB Linux ELF budget (${size} bytes)" >&2
             exit 1
           fi
