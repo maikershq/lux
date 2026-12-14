@@ -1030,7 +1030,7 @@ name = "lux-cli"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "blst",
  "bs58",
  "clap",
@@ -1052,7 +1052,7 @@ name = "lux-client"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "lux-p2p",
  "lux-read",
  "lux-tpu",
@@ -1084,7 +1084,7 @@ name = "lux-read"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bs58",
  "bytes",
  "dashmap",
@@ -1104,7 +1104,7 @@ dependencies = [
 name = "lux-tpu"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "dashmap",
  "lux-p2p",
