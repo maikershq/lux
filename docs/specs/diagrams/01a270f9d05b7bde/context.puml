@@ -8,13 +8,13 @@ skinparam componentStyle rectangle
 
 actor "App / Agent / CLI" as User
 
-package "solana-light" {
-  component "CLI & Local HTTP/JSON-RPC Daemon\n(solana-light-cli)" as CLI
-  component "Unified Facade\n(solana-light-client)" as Client
-  component "Read-Optimized Engine\n(solana-light-read)" as Read
-  component "Direct Leader TPU Writer\n(solana-light-tpu)" as Tpu
-  component "P2P Gossip & Repair/Shred Plane\n(solana-light-p2p)" as P2p
-  component "Zero-Bloat Wire & Crypto\n(solana-light-wire)" as Wire
+package "lux" {
+  component "CLI & Local HTTP/JSON-RPC Daemon\n(lux-cli)" as CLI
+  component "Unified Facade\n(lux-client)" as Client
+  component "Read-Optimized Engine\n(lux-read)" as Read
+  component "Direct Leader TPU Writer\n(lux-tpu)" as Tpu
+  component "P2P Gossip & Repair/Shred Plane\n(lux-p2p)" as P2p
+  component "Zero-Bloat Wire & Crypto\n(lux-wire)" as Wire
 }
 
 cloud "Solana Cluster" {

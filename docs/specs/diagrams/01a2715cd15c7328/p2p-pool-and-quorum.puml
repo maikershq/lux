@@ -9,7 +9,7 @@ skinparam ArrowColor #334155
 skinparam BoxBorderColor #94A3B8
 
 actor "App / CLI / SDK" as Caller
-participant "SolanaLightClient\n(--p2p-pool --quorum N)" as Client
+participant "LuxClient\n(--p2p-pool --quorum N)" as Client
 participant "GossipSpy\n(UDP CRDS)" as Gossip
 participant "RpcPoolProber\n(Capability + Tip Filter)" as Prober
 participant "HedgedRpcRouter\n(Spread + Quorum)" as Router

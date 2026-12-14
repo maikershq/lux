@@ -1,12 +1,12 @@
-# solana-light
+# lux
 
 ![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange) ![Binary 6.52 MiB](https://img.shields.io/badge/release%20binary-6.52%20MiB-blue) ![License MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-lightgrey) ![Status Validated](https://img.shields.io/badge/status-mainnet%20validated-brightgreen)
 
 Super-light Solana client in Rust optimized for low-latency, low-bandwidth data reads, with native UDP Gossip + Repair/Shred capabilities and direct current-leader mTLS QUIC transaction writes.
 
-## Why solana-light
+## Why lux
 
-- **Zero Agave monolith bloat**: Pure Rust wire codecs (`solana-light-wire`, plus direct `blst` for BLS12-381) instead of pulling `solana-runtime`, `solana-ledger`, `solana-gossip`, `solana-client`, or `rocksdb`. Ships as a single **6.52 MiB** stripped release binary supporting Legacy, v0, and `SIMD-0385` Transaction V1 (`0x81`, inline priority fee/CU config, up to `4,096` bytes).
+- **Zero Agave monolith bloat**: Pure Rust wire codecs (`lux-wire`, plus direct `blst` for BLS12-381) instead of pulling `solana-runtime`, `solana-ledger`, `solana-gossip`, `solana-client`, or `rocksdb`. Ships as a single **6.52 MiB** stripped release binary supporting Legacy, v0, and `SIMD-0385` Transaction V1 (`0x81`, inline priority fee/CU config, up to `4,096` bytes).
 - **Zero-provider Gossip Swarm (`--p2p-pool`) + Anti-Spoof Quorum (`--quorum N`)**: Optionally runs with zero hardcoded or paid RPC URLs by discovering open validator `rpc`/`rpc_pubsub` peers from UDP Gossip (SSRF-filtered to globally routable IPs), actively probing `getMultipleAccounts(base64+zstd)` capability and tip freshness (`<= 32` slots lag), load-spreading across healthy peers, and cross-verifying account state across `N` independent validators.
 - **Read-optimized data plane**: Micro-batch request coalescing (`getAccountInfo` -> `getMultipleAccounts`), automatic `base64+zstd` wire compression, zero-byte balance reads (`dataSlice {0, 0}`), slot-aware bounded LRU caching with WebSocket (`slotSubscribe`/`accountSubscribe`) invalidation, and EWMA latency-scored, circuit-broken, tail-hedged routing.
 - **Native P2P control and Alpenglow BLS-verified shred plane**: Live UDP Gossip CRDS spy with automatic TCP `ip_echo` `shred_version` discovery (`ContactInfo` v2, `SnapshotHashes`, `tpu_quic`, `serve_repair`, and public RPC discovery — Agave `3.0.x`, `4.x`, and `5.0` compatible) plus multi-peer striped UDP `serve_repair` Merkle shred fetching, Reed-Solomon FEC recovery, Agave 4.x `BlockComponent` decoding, and cryptographic BLS12-381 `BlockFinalizationCert` verification via `getVatActiveSetRankMap`.
@@ -14,26 +14,26 @@ Super-light Solana client in Rust optimized for low-latency, low-bandwidth data 
 
 ## Measured Performance and Footprint
 
-Measured on Apple Silicon (`arm64`, macOS `27.0.1`) against `solana-test-validator 3.0.15` (Agave) and live Solana Mainnet-Beta Gossip using the stripped release binary (`target/release/solana-light`). Full methodology and raw logs are recorded in [Bootstrap and live validation](docs/stories/01a270f9d05d7216-bootstrap-and-live-validation.md).
+Measured on Apple Silicon (`arm64`, macOS `27.0.1`) against `solana-test-validator 3.0.15` (Agave) and live Solana Mainnet-Beta Gossip using the stripped release binary (`target/release/lux`). Full methodology and raw logs are recorded in [Bootstrap and live validation](docs/stories/01a270f9d05d7216-bootstrap-and-live-validation.md).
 
 | Metric | Measured Value | Scope |
 | --- | --- | --- |
-| Release binary size | `6,837,440 bytes` (`6.52 MiB`) | `cargo build --release --bin solana-light` (`lto = "thin"`, `strip = "symbols"`, includes `blst`) |
+| Release binary size | `6,836,064 bytes` (`6.52 MiB`) | `cargo build --release --bin lux` (`lto = "thin"`, `strip = "symbols"`, includes `blst`) |
 | Live Mainnet Alpenglow BLS finality proof | `cert_verified: true` (`413` validators, `82.17%` stake = `340.47M SOL`) | Live Mainnet slot `481,175,087` (`shreds --verify-cert`, `BlockFinalizationCert` Fast Finalization) |
 | Live Mainnet `--p2p-pool` daemon RSS | `24,992 KB` (`24.4 MiB`) | `3,770` Gossip peers + `5` probed open RPCs (`36.88 ms` fastest) + `4` live QUIC leader sessions + `--quorum 2` |
 | Pure UDP Mainnet-Beta Gossip | `1,009` peers in `5 s` (`3,769` in `10 s`) | Zero RPC calls (`--cluster mainnet --rpc "" --ws ""`) |
 | Pure UDP Mainnet Alpenglow shreds | `832` shreds -> `522` entries -> `530` txs -> exact PoH match | Live Mainnet slot `481,166,326` (`--rpc "" --ws "" shreds`), matched `getBlock` `blockhash` + `parentSlot` + `BlockFooterV1` |
 | Direct mTLS QUIC transfer | Confirmed in `404 ms` | `used_rpc_fallback: false`, delivered to `tpu_quic` + `tpu_forwards_quic` (localnet Agave `3.0.15`) |
-| Cold coalesced read (12 concurrent accounts) | `4.52 ms`, `1` batch (`12.0` req/batch) | `solana-light bench` (12 accounts, `base64+zstd` `getMultipleAccounts`) |
-| Warm cached reads (200 iterations) | `0` RPC calls, `p50 = 0 us`, `p99 = 2 us` | `solana-light bench --iterations 200` (`94.34%` combined hit rate) |
+| Cold coalesced read (12 concurrent accounts) | `4.52 ms`, `1` batch (`12.0` req/batch) | `lux bench` (12 accounts, `base64+zstd` `getMultipleAccounts`) |
+| Warm cached reads (200 iterations) | `0` RPC calls, `p50 = 0 us`, `p99 = 2 us` | `lux bench --iterations 200` (`94.34%` combined hit rate) |
 
 ## Hardware Requirements vs Current Solana Clients
 
-`solana-light` runs on a single core and under `64 MB` RAM with zero persistent disk writes (unlike full validators that replay AccountsDB on enterprise NVMe). Full sizing tiers, live measurements, and sources are in [Hardware Requirements Comparison](docs/01a27155f12f7e64-hardware-requirements-comparison.md).
+`lux` runs on a single core and under `64 MB` RAM with zero persistent disk writes (unlike full validators that replay AccountsDB on enterprise NVMe). Full sizing tiers, live measurements, and sources are in [Hardware Requirements Comparison](docs/01a27155f12f7e64-hardware-requirements-comparison.md).
 
 | Client | Role | CPU | RAM | Disk | Network |
 | --- | --- | --- | --- | --- | --- |
-| **`solana-light`** | Hybrid light client (Gossip + Repair shreds + cached/hedged reads + direct QUIC TPU writes) | **1 vCPU** (x86_64 or arm64) | **64–256 MB** (`19.3–50.1 MiB` measured) | **10 MB** (`0 B/s` ledger I/O) | 1–10 Mbps (NAT-friendly) |
+| **`lux`** | Hybrid light client (Gossip + Repair shreds + cached/hedged reads + direct QUIC TPU writes) | **1 vCPU** (x86_64 or arm64) | **64–256 MB** (`19.3–50.1 MiB` measured) | **10 MB** (`0 B/s` ledger I/O) | 1–10 Mbps (NAT-friendly) |
 | **Mithril** | Go verifying full node | 6+ cores (>= 3.5 GHz, e.g. Zen 4) | 16 GB+ | >= 1 TB PCIe 4.0 NVMe (2 drives preferred) | 1 Gbps+ |
 | **Sig** | Zig validator client | 12–24+ cores (>= 3.5 GHz) | < 32 GB (snapshot/index) / 256–512 GB ECC (mainnet) | 2 x 1–2 TB enterprise NVMe | 1–10 Gbps symmetric |
 | **Agave Validator** | Rust consensus validator | 12c / 24t min (>= 2.8 GHz, SHA + AVX2) | 256 GB+ ECC | >= 2.5 TB isolated enterprise NVMe | 1–10 Gbps symmetric |
@@ -44,12 +44,12 @@ Measured on Apple Silicon (`arm64`, macOS `27.0.1`) against `solana-test-validat
 
 | Crate | Responsibility |
 | --- | --- |
-| `crates/solana-light-wire` | Zero-bloat Solana wire codecs, Ed25519/SHA-256 primitives, Gossip CRDS, Repair, Merkle Shred + Reed-Solomon FEC + Entry/Tx decoding, RFC 8410 Ed25519 X.509 DER cert generator |
-| `crates/solana-light-p2p` | UDP Gossip spy (`ClusterTable`, TCP `ip_echo` auto-discovery, SSRF-safe public RPC filtering) and UDP `serve_repair` shred fetcher + slot assembler |
-| `crates/solana-light-read` | Coalesced, `base64+zstd`-compressed, sliced, slot-cached, WS-invalidated, EWMA-hedged data read engine |
-| `crates/solana-light-tpu` | Epoch leader schedule tracker, pre-warmed mTLS QUIC TPU connection pool, and direct leader writer |
-| `crates/solana-light-client` | Unified `SolanaLightClient` async facade with `localnet`/`devnet`/`testnet`/`mainnet` presets and NAT fallback |
-| `crates/solana-light-cli` | Single binary (`solana-light`) providing CLI subcommands and a drop-in local HTTP/JSON-RPC proxy daemon |
+| `crates/lux-wire` | Zero-bloat Solana wire codecs, Ed25519/SHA-256 primitives, Gossip CRDS, Repair, Merkle Shred + Reed-Solomon FEC + Entry/Tx decoding, RFC 8410 Ed25519 X.509 DER cert generator |
+| `crates/lux-p2p` | UDP Gossip spy (`ClusterTable`, TCP `ip_echo` auto-discovery, SSRF-safe public RPC filtering) and UDP `serve_repair` shred fetcher + slot assembler |
+| `crates/lux-read` | Coalesced, `base64+zstd`-compressed, sliced, slot-cached, WS-invalidated, EWMA-hedged data read engine |
+| `crates/lux-tpu` | Epoch leader schedule tracker, pre-warmed mTLS QUIC TPU connection pool, and direct leader writer |
+| `crates/lux-client` | Unified `LuxClient` async facade with `localnet`/`devnet`/`testnet`/`mainnet` presets and NAT fallback |
+| `crates/lux-cli` | Single binary (`lux`) providing CLI subcommands and a drop-in local HTTP/JSON-RPC proxy daemon |
 
 ## Build and Quick Start
 
@@ -57,7 +57,7 @@ Requires Rust `1.88+`.
 
 ```bash
 # Build stripped release binary (~6.52 MiB)
-cargo build --release --bin solana-light
+cargo build --release --bin lux
 
 # Run full workspace tests and lint checks
 cargo fmt --all -- --check
@@ -69,31 +69,31 @@ cargo test --workspace
 
 ```bash
 # Pure UDP Gossip discovery on Mainnet-Beta (zero RPC calls, no API key)
-./target/release/solana-light --cluster mainnet --rpc "" --ws "" gossip --wait-secs 5 --limit 10
+./target/release/lux --cluster mainnet --rpc "" --ws "" gossip --wait-secs 5 --limit 10
 
 # Zero-provider Mainnet reads using probed Gossip validator RPC swarm + 2-validator anti-spoof quorum
-./target/release/solana-light --cluster mainnet --p2p-pool balance 11111111111111111111111111111111
-./target/release/solana-light --cluster mainnet --p2p-pool --quorum 2 account TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA --offset 0 --length 32
+./target/release/lux --cluster mainnet --p2p-pool balance 11111111111111111111111111111111
+./target/release/lux --cluster mainnet --p2p-pool --quorum 2 account TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA --offset 0 --length 32
 
 # Zero-provider drop-in local JSON-RPC proxy + direct Mainnet leader QUIC writer
-./target/release/solana-light --cluster mainnet --p2p-pool --quorum 2 serve --bind 127.0.0.1:8890
+./target/release/lux --cluster mainnet --p2p-pool --quorum 2 serve --bind 127.0.0.1:8890
 
 # Pure UDP Mainnet Alpenglow Merkle shred download + FEC + cryptographic BLS12-381 finality check
-./target/release/solana-light --cluster mainnet --rpc "" --ws "" shreds <RECENT_SLOT> --timeout-secs 15
-./target/release/solana-light --cluster mainnet --ws "" shreds <RECENT_SLOT> --verify-cert --timeout-secs 15
+./target/release/lux --cluster mainnet --rpc "" --ws "" shreds <RECENT_SLOT> --timeout-secs 15
+./target/release/lux --cluster mainnet --ws "" shreds <RECENT_SLOT> --verify-cert --timeout-secs 15
 
 # Inspect upcoming leaders and their resolved TPU QUIC sockets
-./target/release/solana-light --cluster localnet leaders --fanout 4
+./target/release/lux --cluster localnet leaders --fanout 4
 
 # Zero-RPC Merkle shred download + FEC recovery + PoH blockhash verification
-./target/release/solana-light --cluster localnet --rpc "" --ws "" shreds 42
+./target/release/lux --cluster localnet --rpc "" --ws "" shreds 42
 
 # Zero-byte SOL balance read (dataSlice {0, 0}) and sliced account read
-./target/release/solana-light --cluster localnet balance <PUBKEY>
-./target/release/solana-light --cluster localnet account <PUBKEY> --offset 0 --length 64
+./target/release/lux --cluster localnet balance <PUBKEY>
+./target/release/lux --cluster localnet account <PUBKEY> --offset 0 --length 64
 
 # Send a native SOL transfer directly to the current leader over mTLS QUIC (TxV1 w/ inline priority fee on mainnet, Legacy default on localnet)
-./target/release/solana-light --cluster mainnet transfer \
+./target/release/lux --cluster mainnet transfer \
   --keypair ./payer.json \
   --to <RECIPIENT_PUBKEY> \
   --lamports 1500000 \
@@ -102,7 +102,7 @@ cargo test --workspace
   --compute-unit-limit 1000
 
 # Benchmark concurrent cold coalescing vs warm cache latency
-./target/release/solana-light --cluster localnet bench \
+./target/release/lux --cluster localnet bench \
   --account <PUBKEY_1> \
   --account <PUBKEY_2> \
   --iterations 200
@@ -112,10 +112,10 @@ Global flags support `--p2p-pool` (zero-provider Gossip RPC/WS swarm), `--quorum
 
 ### Local HTTP and Drop-In JSON-RPC Proxy Daemon
 
-Run `solana-light serve` and point any existing Solana SDK (`@solana/web3.js`, `solana-cli`, wallets, bots) at `http://127.0.0.1:8890`:
+Run `lux serve` and point any existing Solana SDK (`@solana/web3.js`, `solana-cli`, wallets, bots) at `http://127.0.0.1:8890`:
 
 ```bash
-./target/release/solana-light --cluster mainnet \
+./target/release/lux --cluster mainnet \
   --rpc https://api.mainnet-beta.solana.com \
   --rpc https://your-backup-rpc.example \
   serve --bind 127.0.0.1:8890
@@ -135,12 +135,12 @@ Run `solana-light serve` and point any existing Solana SDK (`@solana/web3.js`, `
 
 ```rust
 use std::time::Duration;
-use solana_light_client::{ClusterPreset, Commitment, LightClientConfig, Pubkey, ReadOptions, SolanaLightClient};
+use lux_client::{ClusterPreset, Commitment, LuxConfig, Pubkey, ReadOptions, LuxClient};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cfg = LightClientConfig::from_preset(ClusterPreset::Localnet);
-    let client = SolanaLightClient::connect(cfg).await?;
+    let cfg = LuxConfig::from_preset(ClusterPreset::Localnet);
+    let client = LuxClient::connect(cfg).await?;
 
     let pubkey: Pubkey = "11111111111111111111111111111111".parse()?;
     let (lamports, slot) = client.get_balance(pubkey, Commitment::Confirmed).await?;
@@ -155,10 +155,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Protocol Boundaries
 
-`solana-light` is explicit about Solana's protocol constraints (detailed in [Solana light client landscape audit](docs/01a27139aa9a7f86-solana-light-client-landscape.md)):
+`lux` is explicit about Solana's protocol constraints (detailed in [Solana light client landscape audit](docs/01a27139aa9a7f86-solana-light-client-landscape.md)):
 
 - **No compact single-account state proof**: Solana replaced Merkle state roots with `SIMD-0215` (Accounts Lattice Hash) and removed Accounts Delta Hash in `SIMD-0223`, so live tip account reads still rely on RPC backends (mitigated via EWMA multi-endpoint hedging).
-- **Leader schedules require one RPC call per epoch**: Gossip carries validator network sockets (`tpu_quic`, `serve_repair`) but not epoch stake weights; `solana-light` fetches `getLeaderSchedule` once per ~2-day epoch.
+- **Leader schedules require one RPC call per epoch**: Gossip carries validator network sockets (`tpu_quic`, `serve_repair`) but not epoch stake weights; `lux` fetches `getLeaderSchedule` once per ~2-day epoch.
 - **Unstaked SWQoS contention on mainnet**: Passing a staked `--identity` keypair improves direct QUIC landing rates under congestion; otherwise pair leader fanout (`--fanout 4`) with `--rpc-fallback`.
 
 ## Documentation
@@ -171,5 +171,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - [Bootstrap and Live Validation Story](docs/stories/01a270f9d05d7216-bootstrap-and-live-validation.md)
 - [Live Mainnet `--p2p-pool` and Alpenglow Shreds Validation Story](docs/stories/01a271683fd470b9-mainnet-p2p-pool-and-alpenglow-shreds.md)
 - [Agave v4.5 TxV1 and Live Alpenglow BLS12-381 Finality Validation Story](docs/stories/01a271852bc17915-agave-v45-txv1-and-alpenglow-bls-verification.md)
+- [Production Sidecar Rollout: Local `jsonParsed`, `429` Passthrough, and 7.97 MB Container](docs/stories/01a2719b8d2f74a3-production-sidecar-jsonparsed-and-429.md)
 - [Solana Light Client Landscape Audit (Dec 2026)](docs/01a27139aa9a7f86-solana-light-client-landscape.md)
 - [Architecture Decision Log](docs/decisions.md)

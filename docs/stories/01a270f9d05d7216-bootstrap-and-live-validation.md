@@ -9,11 +9,11 @@ evidence_links:
   - ../decisions.md
 ---
 
-# Bootstrap and Live Validation of `solana-light`
+# Bootstrap and Live Validation of `lux`
 
 ## Context
 
-`solana-light` was built from scratch in Rust as a six-crate workspace (`solana-light-wire`, `solana-light-p2p`, `solana-light-read`, `solana-light-tpu`, `solana-light-client`, `solana-light-cli`) with zero Agave validator/client crate dependencies. Its goal was to deliver a single stripped release binary that optimizes Solana data reads while still writing transactions directly to the current and upcoming leaders over mTLS QUIC (`ALPN = "solana-tpu"`).
+`lux` was built from scratch in Rust as a six-crate workspace (`lux-wire`, `lux-p2p`, `lux-read`, `lux-tpu`, `lux-client`, `lux-cli`) with zero Agave validator/client crate dependencies. Its goal was to deliver a single stripped release binary that optimizes Solana data reads while still writing transactions directly to the current and upcoming leaders over mTLS QUIC (`ALPN = "solana-tpu"`).
 
 ## Test Environment
 
@@ -25,44 +25,44 @@ evidence_links:
 
 ## Measured Results
 
-Every number below comes from direct command runs against the stripped release binary `target/release/solana-light` built from `main` on macOS `27.0.1` (`arm64`):
+Every number below comes from direct command runs against the stripped release binary `target/release/lux` built from `main` on macOS `27.0.1` (`arm64`):
 
 | Metric | Measured Value | Measurement Command / Window |
 | --- | --- | --- |
-| Stripped release binary size | `6,398,352 bytes` (`6.10 MiB`) | `stat -f %z target/release/solana-light` after `cargo build --release --bin solana-light` |
+| Stripped release binary size | `6,398,352 bytes` (`6.10 MiB`) | `stat -f %z target/release/lux` after `cargo build --release --bin lux` |
 | Workspace source footprint | `6 crates`, `41 .rs files`, `7,959 LOC` (max file `366 LOC`) | `find crates -name '*.rs' -print0 \| xargs -0 wc -l` |
-| Resolved dependency count (`aarch64-apple-darwin`) | `218` workspace packages (`57` crates for `solana-light-wire`) | `cargo metadata --filter-platform aarch64-apple-darwin` and `cargo tree -p solana-light-wire` |
-| Pure UDP localnet Gossip bootstrap (`--rpc "" --ws ""`) | `1.50 s`, `1` peer (`version: 3.0.15`, `shred_version: 13359`) | `solana-light --cluster localnet --gossip 127.0.0.1:28001 --rpc "" --ws "" gossip --wait-secs 3` |
-| Pure UDP Mainnet-Beta Gossip (`--rpc "" --ws ""`) | `1,009` live validators in `5 s` (`shred_version: 50093`, Agave `4.2.2`–`4.5.0`) | `solana-light --cluster mainnet --rpc "" --ws "" gossip --wait-secs 5 --limit 5` |
-| Pure UDP `ServeRepair` Merkle Shred + PoH blockhash | `96` shreds -> `65` entries + `1` tx -> exact PoH match to RPC `getBlock(38, confirmed).blockhash` | `solana-light --cluster localnet --gossip 127.0.0.1:28001 --rpc "" --ws "" shreds 38` |
-| Direct mTLS QUIC transfer (no `--rpc-fallback`) | Confirmed in `404 ms`, `quic_delivered: [tpu_quic, tpu_forwards_quic]`, `used_rpc_fallback: false` | `solana-light transfer --lamports 1500000 --timeout-secs 15` |
-| Zero-byte balance read (`dataSlice {0, 0}`) | `1,500,000` lamports (`0.0015 SOL`), exact match | `solana-light balance <RECV_PK>` |
-| Cold coalesced read (12 concurrent accounts) | `4.52 ms`, `1` coalesced `base64+zstd` batch (`avg_batch_size: 12.0`) | `solana-light bench --account <12 pubkeys> --iterations 200` |
-| Warm cached reads (200 iterations) | `0` RPC calls, `p50 = 0 us`, `p99 = 2 us`, `94.34%` overall hit rate | Same `solana-light bench` run |
-| Local HTTP + JSON-RPC daemon RSS | `51,280 KB` (`50.1 MiB`) live RSS (`ws_slot_updates: 5`, `ewma_ms: 1.75`, cache hit verified) | `solana-light serve --bind 127.0.0.1:28890` + two JSON-RPC `getBalance` calls + `ps -o rss= -p $DPID` |
+| Resolved dependency count (`aarch64-apple-darwin`) | `218` workspace packages (`57` crates for `lux-wire`) | `cargo metadata --filter-platform aarch64-apple-darwin` and `cargo tree -p lux-wire` |
+| Pure UDP localnet Gossip bootstrap (`--rpc "" --ws ""`) | `1.50 s`, `1` peer (`version: 3.0.15`, `shred_version: 13359`) | `lux --cluster localnet --gossip 127.0.0.1:28001 --rpc "" --ws "" gossip --wait-secs 3` |
+| Pure UDP Mainnet-Beta Gossip (`--rpc "" --ws ""`) | `1,009` live validators in `5 s` (`shred_version: 50093`, Agave `4.2.2`–`4.5.0`) | `lux --cluster mainnet --rpc "" --ws "" gossip --wait-secs 5 --limit 5` |
+| Pure UDP `ServeRepair` Merkle Shred + PoH blockhash | `96` shreds -> `65` entries + `1` tx -> exact PoH match to RPC `getBlock(38, confirmed).blockhash` | `lux --cluster localnet --gossip 127.0.0.1:28001 --rpc "" --ws "" shreds 38` |
+| Direct mTLS QUIC transfer (no `--rpc-fallback`) | Confirmed in `404 ms`, `quic_delivered: [tpu_quic, tpu_forwards_quic]`, `used_rpc_fallback: false` | `lux transfer --lamports 1500000 --timeout-secs 15` |
+| Zero-byte balance read (`dataSlice {0, 0}`) | `1,500,000` lamports (`0.0015 SOL`), exact match | `lux balance <RECV_PK>` |
+| Cold coalesced read (12 concurrent accounts) | `4.52 ms`, `1` coalesced `base64+zstd` batch (`avg_batch_size: 12.0`) | `lux bench --account <12 pubkeys> --iterations 200` |
+| Warm cached reads (200 iterations) | `0` RPC calls, `p50 = 0 us`, `p99 = 2 us`, `94.34%` overall hit rate | Same `lux bench` run |
+| Local HTTP + JSON-RPC daemon RSS | `51,280 KB` (`50.1 MiB`) live RSS (`ws_slot_updates: 5`, `ewma_ms: 1.75`, cache hit verified) | `lux serve --bind 127.0.0.1:28890` + two JSON-RPC `getBalance` calls + `ps -o rss= -p $DPID` |
 | Automated test suite | `16` unit/integration tests pass (`0.37 s`), `2` live validator tests pass (`p2p_live`, `tpu_live`), `0` clippy warnings | `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` |
 
 ## Key Engineering Wins and Bugs Caught During Live Interop
 
 1. **Agave `skip_pull_shred_version` drop -> TCP `ip_echo` auto-discovery**:
    - *Symptom*: Against live `solana-test-validator 3.0.15`, initial UDP Gossip Ping/Pong verified `20/20` signatures, yet Agave dropped every `PullResponse` (`skip_pull_shred_version=20i`) because our initial `ContactInfo` advertised `shred_version = 0`.
-   - *Fix*: Added native 21-byte TCP `ip_echo` probing (`crates/solana-light-p2p/src/gossip.rs`) against the gossip port before pulling, recovering both cluster `shred_version` and external IP automatically.
+   - *Fix*: Added native 21-byte TCP `ip_echo` probing (`crates/lux-p2p/src/gossip.rs`) against the gossip port before pulling, recovering both cluster `shred_version` and external IP automatically.
 2. **Post-auth `CrdsFilter` bucket sweep acceleration**:
    - *Symptom*: With `MIN_PULL_REQUEST_MASK_BITS = 6` (64 bloom buckets) and a 150 ms tick, discovering a 1-node localnet validator took up to `9.6 s` in the worst case; unconditionally bursting 8 buckets/tick flooded unauthenticated mock peers before Ping/Pong finished.
    - *Fix*: Tracked `authed_peers: HashSet<SocketAddr>` and burst 8 filter buckets per tick only *after* Ping/Pong auth completes while `table.len() < 4`, bringing 1-node localnet discovery down to `~1.0–1.5 s` and boosting 5-second Mainnet-Beta peer discovery from `176` to `1,009` peers.
 3. **SSRF hardening discovered from live Mainnet-Beta gossip**:
    - *Symptom*: Live Mainnet-Beta peer `AcxcceVWVMvNo8JmPndQXbp27vLGxpfdxw5BpwBzSLV` advertised `"rpc": "127.0.0.1:7211"` in its `ContactInfo`. Enabling `--discover-rpcs` on public clusters without IP filtering would let arbitrary gossip peers steer the HTTP router at loopback, RFC1918, or cloud IMDS targets.
-   - *Fix*: Filtered non-public IPv4/IPv6 (including loopback, private, link-local, CGNAT, and IPv4-mapped IPv6) inside `ClusterTable::public_rpc_urls()` with regression coverage in `crates/solana-light-p2p/tests/p2p_unit.rs`.
+   - *Fix*: Filtered non-public IPv4/IPv6 (including loopback, private, link-local, CGNAT, and IPv4-mapped IPv6) inside `ClusterTable::public_rpc_urls()` with regression coverage in `crates/lux-p2p/tests/p2p_unit.rs`.
 4. **Hedged router retry loop after immediate endpoint failure**:
    - *Symptom*: When endpoint #0 failed immediately (`ECONNREFUSED`), the initial hedging branch exited into a sequential loop instead of hedging endpoint #1 against endpoint #2.
-   - *Fix*: Wrapped tail hedging inside `while idx < urls.len()` in `crates/solana-light-read/src/router.rs`, verified by failing around a dead endpoint and a 250 ms stalled endpoint in `< 50 ms`.
+   - *Fix*: Wrapped tail hedging inside `while idx < urls.len()` in `crates/lux-read/src/router.rs`, verified by failing around a dead endpoint and a 250 ms stalled endpoint in `< 50 ms`.
 5. **Rent-exempt minimum in live QUIC transfer test**:
    - *Symptom*: First live QUIC transfer of `123,456` lamports to a fresh keypair landed on-chain via QUIC but failed execution with `InsufficientFundsForRent` (below `890,880` lamports rent-exempt minimum for a 0-byte account).
    - *Fix*: Tested with `1,000,000` (live crate test) and `1,500,000` lamports (CLI release E2E), confirming clean `Ok` execution and exact recipient balance without RPC `sendTransaction`.
 
 ## Reusable Patterns
 
-- **Zero-bloat pure Rust Solana wire crate**: Writing self-contained Gossip, Repair, Merkle Shred, Entry/Tx, and RFC 8410 Ed25519 X.509 codecs (`solana-light-wire`, 57 crates) avoids 450+ transitive Agave dependencies and compiles cleanly in seconds.
+- **Zero-bloat pure Rust Solana wire crate**: Writing self-contained Gossip, Repair, Merkle Shred, Entry/Tx, and RFC 8410 Ed25519 X.509 codecs (`lux-wire`, 57 crates) avoids 450+ transitive Agave dependencies and compiles cleanly in seconds.
 - **Dual Agave v3.0 + v4.0/Alpenglow CRDS tolerance**: Skipping legacy CRDS variants (`0..=9`, `12..=13`) while parsing `ContactInfo` v2 (`11`, including `SOCKET_TAG_ALPENGLOW = 13`) and `SnapshotHashes` (`10`) lets one binary interoperate cleanly with both `solana-test-validator 3.0.15` and Mainnet-Beta Agave `4.5.0`.
 - **Single-batch coalescing + zero-byte balance slicing**: Routing `getBalance` through `dataSlice { offset: 0, length: 0 }` and coalescing concurrent reads into `base64+zstd` `getMultipleAccounts` eliminates account payload transfers for balance queries and collapses bursts into one RPC round trip.
 

@@ -9,13 +9,13 @@ status: validated
 
 ## Context
 
-To reduce hosted RPC usage, `solana-light` needed to operate as a long-lived Docker sidecar serving RPC and Metaplex Core queries.
+To reduce hosted RPC usage, `lux` needed to operate as a long-lived Docker sidecar serving RPC and Metaplex Core queries.
 
 ## Changes shipped
 
-- **Local SPL Token & Token-2022 `jsonParsed` decoder (`crates/solana-light-cli/src/json_parsed.rs`, 316 LOC):** Decodes SPL Mint (82 bytes) and Token Account (165 bytes) accounts directly from raw base64 bytes retrieved over the quorum-verified P2P pool, resolving missing mint decimals in a single batched `getMultipleAccounts` call and rendering exact decimal strings (`uiAmountString`). Non-SPL programs fall back transparently to upstream raw JSON-RPC.
-- **`getTokenSupply` acceleration (`crates/solana-light-cli/src/rpc_proxy.rs`, 320 LOC):** Serves `getTokenSupply` from the coalesced, cached, quorum-checked mint account via `decode_spl_mint` instead of hitting uncached upstream RPC.
-- **Explicit HTTP `429` + `Retry-After` / JSON-RPC `-32429` passthrough (`crates/solana-light-read/src/router.rs`, `server.rs`):** Surfaces upstream rate limits with exact `retry_after_ms` instead of flattening them into generic `-32000` errors.
+- **Local SPL Token & Token-2022 `jsonParsed` decoder (`crates/lux-cli/src/json_parsed.rs`, 316 LOC):** Decodes SPL Mint (82 bytes) and Token Account (165 bytes) accounts directly from raw base64 bytes retrieved over the quorum-verified P2P pool, resolving missing mint decimals in a single batched `getMultipleAccounts` call and rendering exact decimal strings (`uiAmountString`). Non-SPL programs fall back transparently to upstream raw JSON-RPC.
+- **`getTokenSupply` acceleration (`crates/lux-cli/src/rpc_proxy.rs`, 320 LOC):** Serves `getTokenSupply` from the coalesced, cached, quorum-checked mint account via `decode_spl_mint` instead of hitting uncached upstream RPC.
+- **Explicit HTTP `429` + `Retry-After` / JSON-RPC `-32429` passthrough (`crates/lux-read/src/router.rs`, `server.rs`):** Surfaces upstream rate limits with exact `retry_after_ms` instead of flattening them into generic `-32000` errors.
 - **Multi-stage Alpine container (`Dockerfile`):** Rust `1.88-alpine` builder -> stripped non-root `alpine:3.21` image (`7.97 MB` total).
 
 ## Live Mainnet production measurements (Linux, `2026-12-13`)

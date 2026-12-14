@@ -1,19 +1,19 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/solana-light-wire",
-    "crates/solana-light-p2p",
-    "crates/solana-light-read",
-    "crates/solana-light-tpu",
-    "crates/solana-light-client",
-    "crates/solana-light-cli",
+    "crates/lux-wire",
+    "crates/lux-p2p",
+    "crates/lux-read",
+    "crates/lux-tpu",
+    "crates/lux-client",
+    "crates/lux-cli",
 ]
 
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/maikershq/solana-light"
+repository = "https://github.com/maikershq/lux"
 
 [workspace.dependencies]
 axum = "0.8"
