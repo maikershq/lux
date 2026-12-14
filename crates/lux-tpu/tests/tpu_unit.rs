@@ -30,6 +30,12 @@ fn leader_schedule_maps_consecutive_unique_leaders() {
     assert_eq!(upcoming, vec![l1, l2, l3]);
     let wrapped = tracker.upcoming_leaders(108, 2);
     assert_eq!(wrapped, vec![l3, l1]);
+
+    // Local monotonic slot clock anchors immediately with 0 HTTP RTT.
+    assert!(tracker.estimated_slot().is_none());
+    tracker.observe_slot(105);
+    assert_eq!(tracker.estimated_slot(), Some(105));
+    assert!((tracker.slot_duration_ms() - 400.0).abs() < 1.0);
 }
 
 #[allow(deprecated)]
@@ -71,9 +77,11 @@ async fn quic_tpu_pool_sends_tx_over_ed25519_mtls_with_solana_tpu_alpn() {
             .and_then(|id| id.downcast::<Vec<CertificateDer<'static>>>().ok())
             .expect("client presented Ed25519 mTLS cert");
         let peer_pk = extract_ed25519_pubkey_from_cert(peer_certs[0].as_ref()).unwrap();
-        let mut recv = conn.accept_uni().await.expect("uni stream");
-        let data = recv.read_to_end(2048).await.expect("read tx bytes");
-        (peer_pk, data)
+        let mut recv1 = conn.accept_uni().await.expect("uni stream 1");
+        let data1 = recv1.read_to_end(2048).await.expect("read tx 1");
+        let mut recv2 = conn.accept_uni().await.expect("uni stream 2");
+        let data2 = recv2.read_to_end(9000).await.expect("read tx 2");
+        (peer_pk, data1, data2)
     });
 
     let pool = QuicTpuPool::new(client_kp, Duration::from_secs(3), Duration::from_secs(3)).unwrap();
@@ -81,9 +89,23 @@ async fn quic_tpu_pool_sends_tx_over_ed25519_mtls_with_solana_tpu_alpn() {
         .await
         .unwrap();
 
-    let (seen_pk, seen_data) = server_task.await.unwrap();
+    // SIMD-0742: 5,000 B TxV1 (0x81-prefixed) succeeds on cached connection (0 ms handshake); 8,193 B rejected.
+    let mut large_v1 = vec![0x42u8; 5_000];
+    large_v1[0] = 0x81;
+    let stats = pool
+        .send_raw_tx_bytes(server_addr, large_v1.clone().into())
+        .await
+        .unwrap();
+    assert_eq!(stats.handshake_ms, 0);
+
+    let mut oversized_v1 = vec![0u8; 8_193];
+    oversized_v1[0] = 0x81;
+    assert!(pool.send_raw_tx(server_addr, &oversized_v1).await.is_err());
+
+    let (seen_pk, seen_data1, seen_data2) = server_task.await.unwrap();
     assert_eq!(seen_pk, expected_client_pk);
-    assert_eq!(seen_data, expected_payload);
+    assert_eq!(seen_data1, expected_payload);
+    assert_eq!(seen_data2, large_v1);
 }
 
 #[derive(Debug)]

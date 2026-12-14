@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     net::SocketAddr,
     sync::{Arc, RwLock},
+    time::Instant,
 };
 
 use lux_p2p::table::ClusterTable;
@@ -16,11 +17,24 @@ use serde::Serialize;
 
 use crate::TpuResult;
 
+const DEFAULT_SLOT_MS: f64 = 400.0;
+const MIN_SLOT_MS: f64 = 150.0;
+const MAX_SLOT_MS: f64 = 600.0;
+const MAX_EXTRAPOLATE_SLOTS: u64 = 32;
+
+#[derive(Clone, Debug)]
+struct SlotClock {
+    anchor_slot: u64,
+    anchor_at: Instant,
+    slot_duration_ms: f64,
+}
+
 #[derive(Clone, Debug, Default)]
 struct EpochSchedule {
     epoch: u64,
     first_slot: u64,
     slot_leaders: Vec<Option<Pubkey>>,
+    clock: Option<SlotClock>,
 }
 
 /// Summary of an upcoming leader and its resolved TPU QUIC endpoint.
@@ -58,11 +72,60 @@ impl LeaderScheduleTracker {
                 }
             }
         }
-        *self.state.write().expect("schedule lock") = EpochSchedule {
-            epoch,
-            first_slot,
-            slot_leaders,
-        };
+        let mut st = self.state.write().expect("schedule lock");
+        st.epoch = epoch;
+        st.first_slot = first_slot;
+        st.slot_leaders = slot_leaders;
+    }
+
+    /// Anchors the local monotonic slot clock and adapts smoothed slot duration (`SIMD-0525` ready).
+    pub fn observe_slot(&self, slot: u64) {
+        if slot == 0 {
+            return;
+        }
+        let now = Instant::now();
+        let mut st = self.state.write().expect("schedule lock");
+        match st.clock.as_mut() {
+            Some(clk) if slot > clk.anchor_slot => {
+                let d_slots = (slot - clk.anchor_slot) as f64;
+                let elapsed_ms = now.duration_since(clk.anchor_at).as_secs_f64() * 1_000.0;
+                if elapsed_ms > 20.0 && d_slots <= 64.0 {
+                    let sample = (elapsed_ms / d_slots).clamp(MIN_SLOT_MS, MAX_SLOT_MS);
+                    clk.slot_duration_ms = 0.25 * sample + 0.75 * clk.slot_duration_ms;
+                }
+                clk.anchor_slot = slot;
+                clk.anchor_at = now;
+            }
+            None => {
+                st.clock = Some(SlotClock {
+                    anchor_slot: slot,
+                    anchor_at: now,
+                    slot_duration_ms: DEFAULT_SLOT_MS,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Estimates the current slot locally with 0 HTTP RTT, bounded to `<= 32` slots extrapolation.
+    pub fn estimated_slot(&self) -> Option<u64> {
+        let st = self.state.read().expect("schedule lock");
+        let clk = st.clock.as_ref()?;
+        let elapsed_ms = clk.anchor_at.elapsed().as_secs_f64() * 1_000.0;
+        let advance = (elapsed_ms / clk.slot_duration_ms).floor() as u64;
+        if advance > MAX_EXTRAPOLATE_SLOTS {
+            return None;
+        }
+        Some(clk.anchor_slot.saturating_add(advance))
+    }
+
+    pub fn slot_duration_ms(&self) -> f64 {
+        self.state
+            .read()
+            .expect("schedule lock")
+            .clock
+            .as_ref()
+            .map_or(DEFAULT_SLOT_MS, |c| c.slot_duration_ms)
     }
 
     pub fn current_epoch(&self) -> Option<u64> {
@@ -118,6 +181,7 @@ impl LeaderScheduleTracker {
                 table.upsert_contact(ci);
             }
         }
+        self.observe_slot(info.absolute_slot);
         Ok(info.absolute_slot)
     }
 

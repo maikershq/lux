@@ -20,6 +20,7 @@ axum = "0.8"
 base64 = "0.22"
 blst = "0.3"
 bs58 = "0.5"
+bytes = "1.10"
 clap = { version = "4.5", features = ["derive", "env"] }
 dashmap = "6.1"
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }

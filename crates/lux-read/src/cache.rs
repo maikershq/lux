@@ -59,6 +59,39 @@ pub struct ReadMetricsSnapshot {
     pub current_slot: u64,
 }
 
+impl ReadMetrics {
+    pub fn snapshot(&self, cache_entries: usize, current_slot: u64) -> ReadMetricsSnapshot {
+        let hits = self.cache_hits.load(Ordering::Relaxed);
+        let misses = self.cache_misses.load(Ordering::Relaxed);
+        let total = hits + misses;
+        let coal_reqs = self.coalesced_requests.load(Ordering::Relaxed);
+        let coal_batches = self.coalesced_batches.load(Ordering::Relaxed);
+        ReadMetricsSnapshot {
+            cache_hits: hits,
+            cache_misses: misses,
+            cache_entries,
+            hit_rate: if total == 0 {
+                0.0
+            } else {
+                hits as f64 / total as f64
+            },
+            coalesced_requests: coal_reqs,
+            coalesced_batches: coal_batches,
+            avg_batch_size: if coal_batches == 0 {
+                0.0
+            } else {
+                coal_reqs as f64 / coal_batches as f64
+            },
+            ws_slot_updates: self.ws_slot_updates.load(Ordering::Relaxed),
+            ws_account_updates: self.ws_account_updates.load(Ordering::Relaxed),
+            hedged_wins: self.hedged_wins.load(Ordering::Relaxed),
+            rpc_calls: self.rpc_calls.load(Ordering::Relaxed),
+            rpc_errors: self.rpc_errors.load(Ordering::Relaxed),
+            current_slot,
+        }
+    }
+}
+
 /// Lock-free slot-aware account cache with TTL and bounded capacity.
 #[derive(Clone)]
 pub struct AccountCache {

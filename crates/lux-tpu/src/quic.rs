@@ -3,17 +3,19 @@
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+use bytes::Bytes;
 use dashmap::DashMap;
 use lux_wire::{
     tls::{ALPN_TPU_PROTOCOL_ID, generate_ed25519_tls_cert, quic_server_name},
     tx::max_tx_wire_size,
-    types::{Keypair, Pubkey},
+    types::{Keypair, PACKET_DATA_SIZE, Pubkey},
 };
 use quinn::{
-    ClientConfig, Connection, Endpoint, TransportConfig, crypto::rustls::QuicClientConfig,
+    ClientConfig, Connection, Endpoint, TransportConfig, congestion::CubicConfig,
+    crypto::rustls::QuicClientConfig,
 };
 use rustls::{
     DigitallySignedStruct, Error as TlsError, SignatureScheme,
@@ -23,6 +25,18 @@ use rustls::{
 use tracing::{debug, trace};
 
 use crate::{TpuError, TpuResult};
+
+/// Initial QUIC congestion window matching Agave `tpu-client-next` (`128 * 1232` ≈ 157 KiB)
+/// so short bursts and 4–8 KiB `SIMD-0742` TxV1 transactions skip slow-start stalls.
+const INITIAL_CONGESTION_WINDOW: u64 = 128 * PACKET_DATA_SIZE as u64;
+const MAX_CACHED_CONNS: usize = 128;
+
+/// Timing breakdown for one QUIC unidirectional transaction dispatch.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct QuicSendStats {
+    pub handshake_ms: u64,
+    pub write_ms: u64,
+}
 
 /// Persistent QUIC pool authenticated with an Ed25519 client certificate (ephemeral or staked).
 #[derive(Clone)]
@@ -54,6 +68,7 @@ impl QuicTpuPool {
             .with_custom_certificate_verifier(Arc::new(SkipServerCertVerify { provider }))
             .with_client_auth_cert(vec![cert], key)
             .map_err(|e| TpuError::Tls(e.to_string()))?;
+        tls_cfg.enable_early_data = false;
         tls_cfg.alpn_protocols = vec![ALPN_TPU_PROTOCOL_ID.to_vec()];
 
         let quic_crypto =
@@ -67,6 +82,15 @@ impl QuicTpuPool {
                 .try_into()
                 .expect("valid idle timeout"),
         ));
+        transport.datagram_receive_buffer_size(None);
+        transport.max_concurrent_uni_streams(0u32.into());
+        transport.max_concurrent_bidi_streams(0u32.into());
+        // Match Agave `tpu-client-next` (quinn#2002): finish each tx stream atomically instead of
+        // round-robin chunking across concurrent streams.
+        transport.send_fairness(false);
+        let mut cubic = CubicConfig::default();
+        cubic.initial_window(INITIAL_CONGESTION_WINDOW);
+        transport.congestion_controller_factory(Arc::new(cubic));
         transport.initial_mtu(1280);
         client_cfg.transport_config(Arc::new(transport));
 
@@ -106,14 +130,29 @@ impl QuicTpuPool {
         }
     }
 
-    async fn get_or_connect(&self, addr: SocketAddr) -> TpuResult<Connection> {
+    async fn get_or_connect(&self, addr: SocketAddr) -> TpuResult<(Connection, u64)> {
         if let Some(existing) = self.conns.get(&addr)
             && existing.close_reason().is_none()
         {
-            return Ok(existing.clone());
+            return Ok((existing.clone(), 0));
         }
         self.conns.remove(&addr);
+        if self.conns.len() >= MAX_CACHED_CONNS {
+            self.conns.retain(|_, c| c.close_reason().is_none());
+            if self.conns.len() >= MAX_CACHED_CONNS {
+                let drop_keys: Vec<SocketAddr> = self
+                    .conns
+                    .iter()
+                    .take(self.conns.len() / 4 + 1)
+                    .map(|r| *r.key())
+                    .collect();
+                for k in drop_keys {
+                    self.conns.remove(&k);
+                }
+            }
+        }
 
+        let start = Instant::now();
         let sni = quic_server_name(addr);
         let connecting = self
             .endpoint
@@ -124,23 +163,40 @@ impl QuicTpuPool {
             .map_err(|_| TpuError::Quic(format!("connect timeout to {addr}")))?
             .map_err(|e| TpuError::Quic(format!("handshake to {addr}: {e}")))?;
 
-        debug!(%addr, "established TPU QUIC connection");
+        let handshake_ms = start.elapsed().as_millis() as u64;
+        debug!(%addr, handshake_ms, "established TPU QUIC connection");
         self.conns.insert(addr, conn.clone());
-        Ok(conn)
+        Ok((conn, handshake_ms))
     }
 
     /// Sends one serialized Solana transaction over a unidirectional QUIC stream to `addr`.
     pub async fn send_raw_tx(&self, addr: SocketAddr, tx_bytes: &[u8]) -> TpuResult<()> {
-        if tx_bytes.len() > max_tx_wire_size(tx_bytes) {
+        let _ = self
+            .send_raw_tx_bytes(addr, Bytes::copy_from_slice(tx_bytes))
+            .await?;
+        Ok(())
+    }
+
+    /// Zero-copy send using `Bytes` + `SendStream::write_chunk`, returning handshake/write timings.
+    pub async fn send_raw_tx_bytes(
+        &self,
+        addr: SocketAddr,
+        tx_bytes: Bytes,
+    ) -> TpuResult<QuicSendStats> {
+        if tx_bytes.len() > max_tx_wire_size(&tx_bytes) {
             return Err(TpuError::TxTooLarge(tx_bytes.len()));
         }
-        // Try cached connection first; reconnect once if the peer closed an idle session.
         for attempt in 0..2 {
-            let conn = self.get_or_connect(addr).await?;
-            match self.write_uni(&conn, tx_bytes).await {
+            let (conn, handshake_ms) = self.get_or_connect(addr).await?;
+            let w_start = Instant::now();
+            match self.write_uni(&conn, tx_bytes.clone()).await {
                 Ok(()) => {
-                    trace!(%addr, len = tx_bytes.len(), "sent tx over TPU QUIC");
-                    return Ok(());
+                    let write_ms = w_start.elapsed().as_millis() as u64;
+                    trace!(%addr, len = tx_bytes.len(), handshake_ms, write_ms, "sent tx over TPU QUIC");
+                    return Ok(QuicSendStats {
+                        handshake_ms,
+                        write_ms,
+                    });
                 }
                 Err(err) if attempt == 0 => {
                     debug!(%addr, %err, "retrying TPU QUIC send after reconnect");
@@ -152,14 +208,14 @@ impl QuicTpuPool {
         Err(TpuError::Quic(format!("failed to send to {addr}")))
     }
 
-    async fn write_uni(&self, conn: &Connection, tx_bytes: &[u8]) -> TpuResult<()> {
+    async fn write_uni(&self, conn: &Connection, tx_bytes: Bytes) -> TpuResult<()> {
         let fut = async {
             let mut stream = conn
                 .open_uni()
                 .await
                 .map_err(|e| TpuError::Quic(e.to_string()))?;
             stream
-                .write_all(tx_bytes)
+                .write_chunk(tx_bytes)
                 .await
                 .map_err(|e| TpuError::Quic(e.to_string()))?;
             stream.finish().map_err(|e| TpuError::Quic(e.to_string()))?;

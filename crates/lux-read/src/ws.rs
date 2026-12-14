@@ -10,9 +10,9 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt};
-use lux_wire::types::Pubkey;
+use lux_wire::types::{Pubkey, Signature};
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use tracing::{debug, trace};
 
@@ -22,10 +22,17 @@ use crate::{
     coalescer::parse_rpc_account,
 };
 
-/// Handle for managing live WebSocket slot tracking and account cache invalidation.
+struct SigSubReq {
+    sig: Signature,
+    commitment: Commitment,
+    notify: oneshot::Sender<Result<u64, String>>,
+}
+
+/// Handle for managing live WebSocket slot tracking, account invalidation, and signature confirmation.
 #[derive(Clone)]
 pub struct WsInvalidator {
     watch_tx: mpsc::UnboundedSender<Pubkey>,
+    sig_tx: mpsc::UnboundedSender<SigSubReq>,
     shutdown_tx: watch::Sender<bool>,
 }
 
@@ -38,6 +45,7 @@ impl WsInvalidator {
         metrics: Arc<ReadMetrics>,
     ) -> Self {
         let (watch_tx, watch_rx) = mpsc::unbounded_channel();
+        let (sig_tx, sig_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         tokio::spawn(run_ws_loop(
             ws_url,
@@ -46,10 +54,12 @@ impl WsInvalidator {
             current_slot,
             metrics,
             watch_rx,
+            sig_rx,
             shutdown_rx,
         ));
         Self {
             watch_tx,
+            sig_tx,
             shutdown_tx,
         }
     }
@@ -58,11 +68,27 @@ impl WsInvalidator {
         let _ = self.watch_tx.send(pubkey);
     }
 
+    /// Subscribes to `signatureNotification` for `sig` at `commitment`; returns `Ok(slot)` or `Err(tx_err)`.
+    pub fn subscribe_signature(
+        &self,
+        sig: Signature,
+        commitment: Commitment,
+    ) -> oneshot::Receiver<Result<u64, String>> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.sig_tx.send(SigSubReq {
+            sig,
+            commitment,
+            notify: tx,
+        });
+        rx
+    }
+
     pub fn shutdown(&self) {
         let _ = self.shutdown_tx.send(true);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_ws_loop(
     ws_url: String,
     commitment: Commitment,
@@ -70,6 +96,7 @@ async fn run_ws_loop(
     current_slot: Arc<AtomicU64>,
     metrics: Arc<ReadMetrics>,
     mut watch_rx: mpsc::UnboundedReceiver<Pubkey>,
+    mut sig_rx: mpsc::UnboundedReceiver<SigSubReq>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let mut watched: HashSet<Pubkey> = HashSet::new();
@@ -99,6 +126,9 @@ async fn run_ws_loop(
         let mut req_id = 1u64;
         let mut pending_reqs: HashMap<u64, Pubkey> = HashMap::new();
         let mut sub_to_pubkey: HashMap<u64, Pubkey> = HashMap::new();
+        let mut pending_sig_reqs: HashMap<u64, oneshot::Sender<Result<u64, String>>> =
+            HashMap::new();
+        let mut sub_to_sig: HashMap<u64, oneshot::Sender<Result<u64, String>>> = HashMap::new();
 
         // Subscribe to slot updates.
         let slot_req = json!({"jsonrpc": "2.0", "id": req_id, "method": "slotSubscribe"});
@@ -142,6 +172,16 @@ async fn run_ws_loop(
                         }
                     }
                 }
+                maybe_sig = sig_rx.recv() => {
+                    if let Some(req) = maybe_sig {
+                        let sub = sig_sub_json(req_id, req.sig, req.commitment);
+                        pending_sig_reqs.insert(req_id, req.notify);
+                        req_id += 1;
+                        if sink.send(Message::Text(sub.to_string().into())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
                 maybe_msg = stream.next() => {
                     let Some(Ok(msg)) = maybe_msg else {
                         break;
@@ -157,12 +197,26 @@ async fn run_ws_loop(
                             &metrics,
                             &mut pending_reqs,
                             &mut sub_to_pubkey,
+                            &mut pending_sig_reqs,
+                            &mut sub_to_sig,
                         );
                     }
                 }
             }
         }
     }
+}
+
+fn sig_sub_json(id: u64, sig: Signature, commitment: Commitment) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "signatureSubscribe",
+        "params": [
+            sig.to_string(),
+            { "commitment": commitment.as_str() }
+        ]
+    })
 }
 
 fn account_sub_json(id: u64, pk: Pubkey, commitment: Commitment) -> Value {
@@ -177,6 +231,7 @@ fn account_sub_json(id: u64, pk: Pubkey, commitment: Commitment) -> Value {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_ws_frame(
     val: &Value,
     commitment: Commitment,
@@ -185,14 +240,21 @@ fn handle_ws_frame(
     metrics: &ReadMetrics,
     pending_reqs: &mut HashMap<u64, Pubkey>,
     sub_to_pubkey: &mut HashMap<u64, Pubkey>,
+    pending_sig_reqs: &mut HashMap<u64, oneshot::Sender<Result<u64, String>>>,
+    sub_to_sig: &mut HashMap<u64, oneshot::Sender<Result<u64, String>>>,
 ) {
     if let (Some(id), Some(sub_id)) = (
         val.get("id").and_then(Value::as_u64),
         val.get("result").and_then(Value::as_u64),
-    ) && let Some(pk) = pending_reqs.remove(&id)
-    {
-        sub_to_pubkey.insert(sub_id, pk);
-        return;
+    ) {
+        if let Some(pk) = pending_reqs.remove(&id) {
+            sub_to_pubkey.insert(sub_id, pk);
+            return;
+        }
+        if let Some(tx) = pending_sig_reqs.remove(&id) {
+            sub_to_sig.insert(sub_id, tx);
+            return;
+        }
     }
 
     let Some(method) = val.get("method").and_then(Value::as_str) else {
@@ -222,6 +284,26 @@ fn handle_ws_frame(
             {
                 cache.upsert_from_ws(pk, commitment, parsed, slot);
                 trace!(%pk, slot, "ws account cache upsert");
+            }
+        }
+        "signatureNotification" => {
+            let Some(sub_id) = val.pointer("/params/subscription").and_then(Value::as_u64) else {
+                return;
+            };
+            if let Some(tx) = sub_to_sig.remove(&sub_id) {
+                let slot = val
+                    .pointer("/params/result/context/slot")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                if slot > 0 {
+                    current_slot.fetch_max(slot, Ordering::Relaxed);
+                }
+                let err = val.pointer("/params/result/value/err");
+                if err.is_some_and(|e| !e.is_null()) {
+                    let _ = tx.send(Err(err.unwrap().to_string()));
+                } else {
+                    let _ = tx.send(Ok(slot));
+                }
             }
         }
         _ => {}
