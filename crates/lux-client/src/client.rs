@@ -3,7 +3,7 @@
 use std::{
     collections::HashSet,
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
 
@@ -21,7 +21,7 @@ use lux_tpu::{
     writer::{LeaderWriter, SendReport},
 };
 use lux_wire::{
-    bls::{CertVerificationReport, verify_block_finalization_cert},
+    bls::{CertVerificationReport, EpochBlsKeyset, FinalityCertVerifier},
     tx::{TxV1Config, build_system_transfer, build_v1_system_transfer},
     types::{Hash, Keypair, Pubkey},
 };
@@ -51,6 +51,8 @@ pub struct HealthSnapshot {
     pub rpc_endpoints: Vec<EndpointSnapshot>,
 }
 
+type CachedBlsKeyset = Arc<RwLock<Option<(u64, Arc<EpochBlsKeyset>)>>>;
+
 /// Super-light Solana client optimized for fast data reads with direct current-leader TPU QUIC writes.
 #[derive(Clone)]
 pub struct LuxClient {
@@ -58,6 +60,7 @@ pub struct LuxClient {
     table: ClusterTable,
     writer: LeaderWriter,
     gossip: Arc<Mutex<Option<GossipSpy>>>,
+    bls_keyset: CachedBlsKeyset,
     gossip_enabled: bool,
     p2p_pool: bool,
     shutdown_tx: watch::Sender<bool>,
@@ -153,6 +156,7 @@ impl LuxClient {
             table,
             writer,
             gossip: Arc::new(Mutex::new(gossip_spy)),
+            bls_keyset: Arc::new(RwLock::new(None)),
             gossip_enabled: config.enable_gossip,
             p2p_pool: config.p2p_pool,
             shutdown_tx,
@@ -268,7 +272,7 @@ impl LuxClient {
     }
 
     /// Cryptographically verifies the Alpenglow BLS12-381 `BlockFinalizationCert` embedded in
-    /// `block`'s `BlockFooterV1` against the epoch validator rank map (`getVatActiveSetRankMap`).
+    /// `block`'s `BlockFooterV1`, reusing an epoch-cached pre-validated `EpochBlsKeyset` when available.
     pub async fn verify_block_finalization_cert(
         &self,
         block: &ReassembledBlock,
@@ -280,13 +284,33 @@ impl LuxClient {
             .table
             .shred_version()
             .ok_or_else(|| ClientError::Config("unknown cluster shred_version".into()))?;
+        let cached = self
+            .bls_keyset
+            .read()
+            .expect("bls keyset lock")
+            .as_ref()
+            .and_then(|(cached_epoch, ks)| {
+                let cur_epoch = self.writer.schedule().current_epoch();
+                if cur_epoch.is_none_or(|e| e == *cached_epoch) {
+                    Some(ks.clone())
+                } else {
+                    None
+                }
+            });
+        if let Some(ks) = cached
+            && let Ok(report) = ks.verify_cert(cert, shred_version)
+        {
+            return Ok(Some(report));
+        }
+
         let rank_map = self.read.get_vat_active_set_rank_map(cert.slot).await?;
-        let report = verify_block_finalization_cert(
-            cert,
-            shred_version,
+        let ks = Arc::new(EpochBlsKeyset::new(
+            rank_map.epoch,
             rank_map.total_stake,
             &rank_map.validators,
-        )?;
+        )?);
+        let report = ks.verify_cert(cert, shred_version)?;
+        *self.bls_keyset.write().expect("bls keyset lock") = Some((rank_map.epoch, ks));
         Ok(Some(report))
     }
 

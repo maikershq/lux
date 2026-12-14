@@ -27,7 +27,7 @@ ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 futures-util = "0.3"
 quinn = { version = "0.11", default-features = false, features = ["ring", "runtime-tokio", "rustls-ring"] }
 rand = "0.8"
-reed-solomon-erasure = "6.0"
+reed-solomon-erasure = { version = "6.0", features = ["simd-accel"] }
 reqwest = { version = "0.12", default-features = false, features = ["gzip", "http2", "json", "rustls-tls", "zstd"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1.0", features = ["derive"] }

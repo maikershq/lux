@@ -236,9 +236,9 @@ pub async fn fetch_multiple_accounts_raw(
         .call_many("getMultipleAccounts", json!([keys_json, cfg]), target)
         .await?;
     let mut decoded_batches = Vec::with_capacity(responses.len());
-    for (_, val) in responses {
-        if let Ok(parsed) = decode_multiple_accounts_response(&val, pubkeys.len()) {
-            decoded_batches.push(parsed);
+    for (url, val) in responses {
+        if let Ok((accs, slot)) = decode_multiple_accounts_response(&val, pubkeys.len()) {
+            decoded_batches.push((url, accs, slot));
         }
     }
     let respondents = decoded_batches.len();
@@ -252,7 +252,8 @@ pub async fn fetch_multiple_accounts_raw(
     // Group responses by normalized account state (ignoring rent_epoch drift across slots).
     type NormKey = Vec<Option<(u64, Pubkey, bool, Vec<u8>)>>;
     let mut tally: HashMap<NormKey, (usize, u64, Vec<Option<AccountData>>)> = HashMap::new();
-    for (accs, slot) in decoded_batches {
+    let mut peer_records: Vec<(String, u64, NormKey)> = Vec::with_capacity(decoded_batches.len());
+    for (url, accs, slot) in decoded_batches {
         let key: NormKey = accs
             .iter()
             .map(|a| {
@@ -260,6 +261,7 @@ pub async fn fetch_multiple_accounts_raw(
                     .map(|x| (x.lamports, x.owner, x.executable, x.data.clone()))
             })
             .collect();
+        peer_records.push((url, slot, key.clone()));
         let entry = tally.entry(key).or_insert_with(|| (0, slot, accs.clone()));
         entry.0 += 1;
         if slot > entry.1 {
@@ -268,15 +270,26 @@ pub async fn fetch_multiple_accounts_raw(
         }
     }
 
-    tally
-        .into_values()
-        .filter(|(count, _, _)| *count >= quorum)
-        .max_by_key(|(count, slot, _)| (*count, *slot))
-        .map(|(_, slot, accs)| (accs, slot))
-        .ok_or(ReadError::QuorumMismatch {
+    let winner = tally
+        .into_iter()
+        .filter(|(_, (count, _, _))| *count >= quorum)
+        .max_by_key(|(_, (count, slot, _))| (*count, *slot));
+
+    let Some((winning_key, (_, winning_slot, winning_accs))) = winner else {
+        return Err(ReadError::QuorumMismatch {
             required: quorum,
             respondents,
-        })
+        });
+    };
+
+    // PARP-style accountability: slash any dissenting peer returning conflicting data at the same slot.
+    for (url, slot, key) in peer_records {
+        if key != winning_key && slot == winning_slot {
+            router.penalize_equivocation(&url);
+        }
+    }
+
+    Ok((winning_accs, winning_slot))
 }
 
 fn decode_multiple_accounts_response(
