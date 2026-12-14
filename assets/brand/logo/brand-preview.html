@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>lux Logo Preview</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ink: #111827;
+      --muted: #5f6673;
+      --line: #d9dee8;
+      --paper: #f7f7f2;
+      --panel: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 15px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main { width: min(1180px, calc(100vw - 32px)); margin: 0 auto; padding: 32px 0 48px; }
+    header.hero { display: grid; gap: 12px; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: clamp(32px, 5vw, 68px); line-height: 0.95; letter-spacing: 0; }
+    h2 { margin: 0; font-size: 16px; letter-spacing: 0; }
+    p { margin: 0; color: var(--muted); }
+    code { font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #334155; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+    .asset-card, .panel {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+      overflow: hidden;
+    }
+    .asset-card header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 14px 0; }
+    .logo-frame {
+      min-height: 220px;
+      margin: 14px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      background: var(--frame-bg);
+      color: var(--frame-fg);
+      border: 1px solid color-mix(in srgb, var(--frame-fg), transparent 82%);
+    }
+    .logo-frame svg { width: min(72%, 190px); height: auto; max-height: 170px; }
+    .asset-card p { padding: 0 14px 14px; min-height: 42px; }
+    .panel { margin-top: 16px; padding: 16px; }
+    .sizes { display: flex; align-items: end; flex-wrap: wrap; gap: 20px; min-height: 150px; }
+    .size-check { display: grid; justify-items: center; gap: 8px; color: #111827; }
+    .size-box { display: grid; place-items: center; color: #111827; }
+    .size-box svg { width: 100%; height: 100%; }
+    .contexts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .context {
+      min-height: 150px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      gap: 10px;
+      background: var(--ctx-bg);
+      color: var(--ctx-fg);
+      padding: 16px;
+    }
+    .context svg { width: 96px; height: auto; }
+    .context span { font-size: 12px; opacity: 0.74; }
+    .palette { display: flex; gap: 14px; flex-wrap: wrap; padding: 0; margin: 12px 0 0; list-style: none; }
+    .palette li { display: inline-flex; align-items: center; gap: 8px; }
+    .swatch { width: 22px; height: 22px; border-radius: 50%; background: var(--swatch); border: 1px solid #0002; }
+    .notes { display: grid; gap: 8px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="hero">
+      <h1>lux</h1>
+      <p>Light as light.</p>
+      <p><strong>Concept:</strong> Folded Ribbon L — a single continuous weightless silk-light ribbon folding into an abstract L with a warm Alpenglow Gold under-facet and clean negative-space fold channels.</p>
+      <ul class="palette">
+            <li>
+              <span class="swatch" style="--swatch:#090A0C"></span>
+              <span>Obsidian</span>
+              <code>#090A0C</code>
+            </li>
+
+
+            <li>
+              <span class="swatch" style="--swatch:#12151B"></span>
+              <span>Surface</span>
+              <code>#12151B</code>
+            </li>
+
+
+            <li>
+              <span class="swatch" style="--swatch:#232833"></span>
+              <span>Border</span>
+              <code>#232833</code>
+            </li>
+
+
+            <li>
+              <span class="swatch" style="--swatch:#F6F7F9"></span>
+              <span>Photon White</span>
+              <code>#F6F7F9</code>
+            </li>
+
+
+            <li>
+              <span class="swatch" style="--swatch:#E8B95A"></span>
+              <span>Alpenglow Gold</span>
+              <code>#E8B95A</code>
+            </li>
+
+
+            <li>
+              <span class="swatch" style="--swatch:#D49A2A"></span>
+              <span>Warm Gold (Light)</span>
+              <code>#D49A2A</code>
+            </li>
+
+
+            <li>
+              <span class="swatch" style="--swatch:#F5F3EE"></span>
+              <span>Optical Paper</span>
+              <code>#F5F3EE</code>
+            </li>
+            </ul>
+    </header>
+    <section class="grid">
+    <article class="asset-card" data-role="primary">
+      <header>
+        <h2>Primary (Light)</h2>
+        <code>lux-primary.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#F5F3EE;--frame-fg:#090A0C">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="lux-primary-t lux-primary-d"><title id="lux-primary-t">Lux Primary Mark</title><desc id="lux-primary-d">Folded Ribbon L mark in Obsidian ink with a warm Alpenglow Gold under-facet.</desc><g><path fill="#090A0C" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/><path fill="#090A0C" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/><path fill="#D49A2A" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/></g></svg>
+      </div>
+      <p>Obsidian ink + Warm Gold on Optical Paper or white surfaces.</p>
+    </article>
+
+
+    <article class="asset-card" data-role="inverse">
+      <header>
+        <h2>Inverse (Dark Flagship)</h2>
+        <code>lux-inverse.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#090A0C;--frame-fg:#F6F7F9">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="lux-inverse-t lux-inverse-d"><title id="lux-inverse-t">Lux Inverse Mark</title><desc id="lux-inverse-d">Folded Ribbon L mark in Photon White with an Alpenglow Gold under-facet for dark backgrounds.</desc><g><path fill="#F6F7F9" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/><path fill="#F6F7F9" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/><path fill="#E8B95A" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/></g></svg>
+      </div>
+      <p>Flagship Dark Optical Lab mark: Photon White + Alpenglow Gold on Obsidian.</p>
+    </article>
+
+
+    <article class="asset-card" data-role="mono">
+      <header>
+        <h2>Monochrome</h2>
+        <code>lux-mono.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#F5F3EE;--frame-fg:#090A0C">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="lux-mono-t lux-mono-d"><title id="lux-mono-t">Lux Monochrome Mark</title><desc id="lux-mono-d">Single-color Folded Ribbon L mark inheriting currentColor with clean negative-space fold gaps.</desc><g><path fill="currentColor" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/><path fill="currentColor" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/><path fill="currentColor" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/></g></svg>
+      </div>
+      <p>Single-color currentColor mark; fold channels preserve shape without color.</p>
+    </article>
+
+
+    <article class="asset-card" data-role="small">
+      <header>
+        <h2>Small / Favicon</h2>
+        <code>lux-small.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#12151B;--frame-fg:#F6F7F9">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="lux-small-t lux-small-d"><title id="lux-small-t">Lux Favicon Mark</title><desc id="lux-small-d">Small-size Folded Ribbon L on an Obsidian tile with widened negative-space fold gaps for 16px to 64px clarity.</desc><rect x="1" y="1" width="62" height="62" rx="14" fill="#090A0C" stroke="#232833" stroke-width="1.5"/><g transform="translate(8 8) scale(0.1875)"><path fill="#F6F7F9" d="M 96 28 C 124 39, 132 63, 119 94 C 106 126, 88 158, 86 173 C 64 179, 38 171, 42 147 C 46 122, 76 72, 96 28 Z"/><path fill="#F6F7F9" d="M 44 185 C 66 197, 88 195, 114 179 C 140 163, 162 149, 184 163 C 196 171, 204 180, 209 190 C 192 182, 176 186, 154 198 C 130 212, 108 226, 84 226 C 64 226, 54 206, 44 185 Z"/><path fill="#E8B95A" d="M 130 228 C 150 216, 172 203, 190 201 C 207 199, 218 209, 216 220 C 214 226, 210 228, 203 228 H 130 Z"/></g></svg>
+      </div>
+      <p>Optically widened fold channels inside a 64px Obsidian tile for 16px-64px legibility.</p>
+    </article>
+
+
+    <article class="asset-card" data-role="animated">
+      <header>
+        <h2>Animated Reveal</h2>
+        <code>lux-animated.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#090A0C;--frame-fg:#F6F7F9">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="lux-animated-t lux-animated-d"><title id="lux-animated-t">Lux Animated Light Unfold</title><desc id="lux-animated-d">Folded Ribbon L unfolding smoothly in 1.3 seconds and settling on the static mark, with reduced-motion fallback.</desc><style> .lux-upper { transform-origin: 86px 176px; animation: lux-unfold-upper 0.85s cubic-bezier(0.22, 1, 0.36, 1) both; } .lux-lower { transform-origin: 86px 196px; animation: lux-unfold-lower 0.95s 0.18s cubic-bezier(0.22, 1, 0.36, 1) both; } .lux-gold { transform-origin: 170px 218px; animation: lux-gleam-gold 0.85s 0.42s cubic-bezier(0.22, 1, 0.36, 1) both; } @keyframes lux-unfold-upper { 0% { opacity: 0; transform: translate(-10px, -16px) scale(0.95); } 100% { opacity: 1; transform: translate(0, 0) scale(1); } } @keyframes lux-unfold-lower { 0% { opacity: 0; transform: translate(-14px, 6px) scaleX(0.92); } 100% { opacity: 1; transform: translate(0, 0) scaleX(1); } } @keyframes lux-gleam-gold { 0% { opacity: 0; transform: translateY(8px) scale(0.9); } 100% { opacity: 1; transform: translateY(0) scale(1); } } @media (prefers-reduced-motion: reduce) { .lux-upper, .lux-lower, .lux-gold { animation: none; opacity: 1; transform: none; } } </style><path class="lux-upper" fill="#F6F7F9" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/><path class="lux-lower" fill="#F6F7F9" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/><path class="lux-gold" fill="#E8B95A" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/></svg>
+      </div>
+      <p>1.3s CSS light-unfold reveal resting on the static mark; respects prefers-reduced-motion.</p>
+    </article>
+
+
+    <article class="asset-card" data-role="variant">
+      <header>
+        <h2>Avatar / App Icon</h2>
+        <code>lux-avatar.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#12151B;--frame-fg:#F6F7F9">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="lux-avatar-t lux-avatar-d"><title id="lux-avatar-t">Lux App Icon</title><desc id="lux-avatar-d">Lux Folded Ribbon L mark in Photon White and Alpenglow Gold centered on a dark Obsidian tile.</desc><rect x="2" y="2" width="508" height="508" rx="112" fill="#090A0C" stroke="#232833" stroke-width="4"/><g transform="translate(76 76) scale(1.40625)"><path fill="#F6F7F9" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/><path fill="#F6F7F9" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/><path fill="#E8B95A" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/></g></svg>
+      </div>
+      <p>512x512 Obsidian rounded tile for GitHub orgs, social avatars, and launchers.</p>
+    </article>
+
+
+    <article class="asset-card" data-role="variant">
+      <header>
+        <h2>Lockup (Dark)</h2>
+        <code>lux-lockup.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#090A0C;--frame-fg:#F6F7F9">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 344 152" width="344" height="152" role="img" aria-labelledby="lux-lockup-t lux-lockup-d"><title id="lux-lockup-t">Lux Horizontal Lockup</title><desc id="lux-lockup-d">Folded Ribbon L mark paired horizontally with the lowercase lux wordmark for dark surfaces.</desc><g transform="translate(8 12) scale(0.5)"><path fill="#F6F7F9" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/><path fill="#F6F7F9" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/><path fill="#E8B95A" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/></g><g fill="#F6F7F9" transform="translate(134 34) scale(0.88)"><path data-letter="l" d="M 4 8 H 23 V 104 H 4 Z"/><path data-letter="u" d="M 44 33 H 63 V 72 C 63 84, 70 90, 81 90 C 92 90, 99 83, 99 70 V 33 H 118 V 104 H 100 V 93 C 94 101, 85 106, 73 106 C 55 106, 44 94, 44 74 Z"/><path data-letter="x" d="M 136 33 H 158 L 175 58 L 192 33 H 214 L 186 68 L 216 104 H 194 L 175 78 L 156 104 H 134 L 164 68 Z"/></g></svg>
+      </div>
+      <p>Horizontal Folded Ribbon L + custom drawn lux wordmark for dark UI and README dark mode.</p>
+    </article>
+
+
+    <article class="asset-card" data-role="variant">
+      <header>
+        <h2>Lockup (Light)</h2>
+        <code>lux-lockup-on-light.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#F5F3EE;--frame-fg:#090A0C">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 344 152" width="344" height="152" role="img" aria-labelledby="lux-lockup-light-t lux-lockup-light-d"><title id="lux-lockup-light-t">Lux Horizontal Lockup On Light</title><desc id="lux-lockup-light-d">Folded Ribbon L mark paired horizontally with the lowercase lux wordmark for light surfaces.</desc><g transform="translate(8 12) scale(0.5)"><path fill="#090A0C" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/><path fill="#090A0C" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/><path fill="#D49A2A" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/></g><g fill="#090A0C" transform="translate(134 34) scale(0.88)"><path data-letter="l" d="M 4 8 H 23 V 104 H 4 Z"/><path data-letter="u" d="M 44 33 H 63 V 72 C 63 84, 70 90, 81 90 C 92 90, 99 83, 99 70 V 33 H 118 V 104 H 100 V 93 C 94 101, 85 106, 73 106 C 55 106, 44 94, 44 74 Z"/><path data-letter="x" d="M 136 33 H 158 L 175 58 L 192 33 H 214 L 186 68 L 216 104 H 194 L 175 78 L 156 104 H 134 L 164 68 Z"/></g></svg>
+      </div>
+      <p>Horizontal lockup for light documentation, print, and README light mode.</p>
+    </article>
+
+
+    <article class="asset-card" data-role="variant">
+      <header>
+        <h2>Lockup (Stacked)</h2>
+        <code>lux-lockup-stacked.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#090A0C;--frame-fg:#F6F7F9">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 336" width="320" height="336" role="img" aria-labelledby="lux-lockup-stacked-t lux-lockup-stacked-d"><title id="lux-lockup-stacked-t">Lux Stacked Lockup</title><desc id="lux-lockup-stacked-d">Folded Ribbon L mark centered vertically above the lowercase lux wordmark for hero and square spaces.</desc><g transform="translate(52 20) scale(0.84)"><path fill="#F6F7F9" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/><path fill="#F6F7F9" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/><path fill="#E8B95A" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/></g><g fill="#F6F7F9" transform="translate(81 234) scale(0.72)"><path data-letter="l" d="M 4 8 H 23 V 104 H 4 Z"/><path data-letter="u" d="M 44 33 H 63 V 72 C 63 84, 70 90, 81 90 C 92 90, 99 83, 99 70 V 33 H 118 V 104 H 100 V 93 C 94 101, 85 106, 73 106 C 55 106, 44 94, 44 74 Z"/><path data-letter="x" d="M 136 33 H 158 L 175 58 L 192 33 H 214 L 186 68 L 216 104 H 194 L 175 78 L 156 104 H 134 L 164 68 Z"/></g></svg>
+      </div>
+      <p>Vertical hero lockup for square covers, splash views, and social graphics.</p>
+    </article>
+
+
+    <article class="asset-card" data-role="variant">
+      <header>
+        <h2>Wordmark (Dark)</h2>
+        <code>lux-wordmark.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#090A0C;--frame-fg:#F6F7F9">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 112" width="220" height="112" role="img" aria-labelledby="lux-wordmark-t lux-wordmark-d"><title id="lux-wordmark-t">Lux Wordmark</title><desc id="lux-wordmark-d">Custom geometric lowercase lux wordmark in Photon White for dark backgrounds.</desc><g fill="#F6F7F9"><path data-letter="l" d="M 4 8 H 23 V 104 H 4 Z"/><path data-letter="u" d="M 44 33 H 63 V 72 C 63 84, 70 90, 81 90 C 92 90, 99 83, 99 70 V 33 H 118 V 104 H 100 V 93 C 94 101, 85 106, 73 106 C 55 106, 44 94, 44 74 Z"/><path data-letter="x" d="M 136 33 H 158 L 175 58 L 192 33 H 214 L 186 68 L 216 104 H 194 L 175 78 L 156 104 H 134 L 164 68 Z"/></g></svg>
+      </div>
+      <p>Standalone custom vector lux lettering in Photon White (zero webfont dependency).</p>
+    </article>
+
+
+    <article class="asset-card" data-role="variant">
+      <header>
+        <h2>Wordmark (Light)</h2>
+        <code>lux-wordmark-on-light.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#F5F3EE;--frame-fg:#090A0C">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 112" width="220" height="112" role="img" aria-labelledby="lux-wordmark-light-t lux-wordmark-light-d"><title id="lux-wordmark-light-t">Lux Wordmark On Light</title><desc id="lux-wordmark-light-d">Custom geometric lowercase lux wordmark in Obsidian ink for light backgrounds.</desc><g fill="#090A0C"><path data-letter="l" d="M 4 8 H 23 V 104 H 4 Z"/><path data-letter="u" d="M 44 33 H 63 V 72 C 63 84, 70 90, 81 90 C 92 90, 99 83, 99 70 V 33 H 118 V 104 H 100 V 93 C 94 101, 85 106, 73 106 C 55 106, 44 94, 44 74 Z"/><path data-letter="x" d="M 136 33 H 158 L 175 58 L 192 33 H 214 L 186 68 L 216 104 H 194 L 175 78 L 156 104 H 134 L 164 68 Z"/></g></svg>
+      </div>
+      <p>Standalone custom vector lux lettering in Obsidian ink.</p>
+    </article>
+
+
+    <article class="asset-card" data-role="variant">
+      <header>
+        <h2>Wordmark (Mono)</h2>
+        <code>lux-wordmark-mono.svg</code>
+      </header>
+      <div class="logo-frame" style="--frame-bg:#090A0C;--frame-fg:#F6F7F9">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 112" width="220" height="112" role="img" aria-labelledby="lux-wordmark-mono-t lux-wordmark-mono-d"><title id="lux-wordmark-mono-t">Lux Wordmark Monochrome</title><desc id="lux-wordmark-mono-d">Custom geometric lowercase lux wordmark inheriting currentColor.</desc><g fill="currentColor"><path data-letter="l" d="M 4 8 H 23 V 104 H 4 Z"/><path data-letter="u" d="M 44 33 H 63 V 72 C 63 84, 70 90, 81 90 C 92 90, 99 83, 99 70 V 33 H 118 V 104 H 100 V 93 C 94 101, 85 106, 73 106 C 55 106, 44 94, 44 74 Z"/><path data-letter="x" d="M 136 33 H 158 L 175 58 L 192 33 H 214 L 186 68 L 216 104 H 194 L 175 78 L 156 104 H 134 L 164 68 Z"/></g></svg>
+      </div>
+      <p>Single-color custom vector lux lettering inheriting currentColor.</p>
+    </article>
+    </section>
+
+    <section class="panel">
+      <h2>Small-Size Checks</h2>
+      <div class="sizes">
+        <div class="size-check">
+          <div class="size-box" style="width:16px;height:16px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="lux-small-t lux-small-d"><title id="lux-small-t">Lux Favicon Mark</title><desc id="lux-small-d">Small-size Folded Ribbon L on an Obsidian tile with widened negative-space fold gaps for 16px to 64px clarity.</desc><rect x="1" y="1" width="62" height="62" rx="14" fill="#090A0C" stroke="#232833" stroke-width="1.5"/><g transform="translate(8 8) scale(0.1875)"><path fill="#F6F7F9" d="M 96 28 C 124 39, 132 63, 119 94 C 106 126, 88 158, 86 173 C 64 179, 38 171, 42 147 C 46 122, 76 72, 96 28 Z"/><path fill="#F6F7F9" d="M 44 185 C 66 197, 88 195, 114 179 C 140 163, 162 149, 184 163 C 196 171, 204 180, 209 190 C 192 182, 176 186, 154 198 C 130 212, 108 226, 84 226 C 64 226, 54 206, 44 185 Z"/><path fill="#E8B95A" d="M 130 228 C 150 216, 172 203, 190 201 C 207 199, 218 209, 216 220 C 214 226, 210 228, 203 228 H 130 Z"/></g></svg></div>
+          <span>16px</span>
+        </div>
+
+
+        <div class="size-check">
+          <div class="size-box" style="width:24px;height:24px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="lux-small-t lux-small-d"><title id="lux-small-t">Lux Favicon Mark</title><desc id="lux-small-d">Small-size Folded Ribbon L on an Obsidian tile with widened negative-space fold gaps for 16px to 64px clarity.</desc><rect x="1" y="1" width="62" height="62" rx="14" fill="#090A0C" stroke="#232833" stroke-width="1.5"/><g transform="translate(8 8) scale(0.1875)"><path fill="#F6F7F9" d="M 96 28 C 124 39, 132 63, 119 94 C 106 126, 88 158, 86 173 C 64 179, 38 171, 42 147 C 46 122, 76 72, 96 28 Z"/><path fill="#F6F7F9" d="M 44 185 C 66 197, 88 195, 114 179 C 140 163, 162 149, 184 163 C 196 171, 204 180, 209 190 C 192 182, 176 186, 154 198 C 130 212, 108 226, 84 226 C 64 226, 54 206, 44 185 Z"/><path fill="#E8B95A" d="M 130 228 C 150 216, 172 203, 190 201 C 207 199, 218 209, 216 220 C 214 226, 210 228, 203 228 H 130 Z"/></g></svg></div>
+          <span>24px</span>
+        </div>
+
+
+        <div class="size-check">
+          <div class="size-box" style="width:32px;height:32px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="lux-small-t lux-small-d"><title id="lux-small-t">Lux Favicon Mark</title><desc id="lux-small-d">Small-size Folded Ribbon L on an Obsidian tile with widened negative-space fold gaps for 16px to 64px clarity.</desc><rect x="1" y="1" width="62" height="62" rx="14" fill="#090A0C" stroke="#232833" stroke-width="1.5"/><g transform="translate(8 8) scale(0.1875)"><path fill="#F6F7F9" d="M 96 28 C 124 39, 132 63, 119 94 C 106 126, 88 158, 86 173 C 64 179, 38 171, 42 147 C 46 122, 76 72, 96 28 Z"/><path fill="#F6F7F9" d="M 44 185 C 66 197, 88 195, 114 179 C 140 163, 162 149, 184 163 C 196 171, 204 180, 209 190 C 192 182, 176 186, 154 198 C 130 212, 108 226, 84 226 C 64 226, 54 206, 44 185 Z"/><path fill="#E8B95A" d="M 130 228 C 150 216, 172 203, 190 201 C 207 199, 218 209, 216 220 C 214 226, 210 228, 203 228 H 130 Z"/></g></svg></div>
+          <span>32px</span>
+        </div>
+
+
+        <div class="size-check">
+          <div class="size-box" style="width:64px;height:64px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="lux-small-t lux-small-d"><title id="lux-small-t">Lux Favicon Mark</title><desc id="lux-small-d">Small-size Folded Ribbon L on an Obsidian tile with widened negative-space fold gaps for 16px to 64px clarity.</desc><rect x="1" y="1" width="62" height="62" rx="14" fill="#090A0C" stroke="#232833" stroke-width="1.5"/><g transform="translate(8 8) scale(0.1875)"><path fill="#F6F7F9" d="M 96 28 C 124 39, 132 63, 119 94 C 106 126, 88 158, 86 173 C 64 179, 38 171, 42 147 C 46 122, 76 72, 96 28 Z"/><path fill="#F6F7F9" d="M 44 185 C 66 197, 88 195, 114 179 C 140 163, 162 149, 184 163 C 196 171, 204 180, 209 190 C 192 182, 176 186, 154 198 C 130 212, 108 226, 84 226 C 64 226, 54 206, 44 185 Z"/><path fill="#E8B95A" d="M 130 228 C 150 216, 172 203, 190 201 C 207 199, 218 209, 216 220 C 214 226, 210 228, 203 228 H 130 Z"/></g></svg></div>
+          <span>64px</span>
+        </div>
+
+
+        <div class="size-check">
+          <div class="size-box" style="width:128px;height:128px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="lux-small-t lux-small-d"><title id="lux-small-t">Lux Favicon Mark</title><desc id="lux-small-d">Small-size Folded Ribbon L on an Obsidian tile with widened negative-space fold gaps for 16px to 64px clarity.</desc><rect x="1" y="1" width="62" height="62" rx="14" fill="#090A0C" stroke="#232833" stroke-width="1.5"/><g transform="translate(8 8) scale(0.1875)"><path fill="#F6F7F9" d="M 96 28 C 124 39, 132 63, 119 94 C 106 126, 88 158, 86 173 C 64 179, 38 171, 42 147 C 46 122, 76 72, 96 28 Z"/><path fill="#F6F7F9" d="M 44 185 C 66 197, 88 195, 114 179 C 140 163, 162 149, 184 163 C 196 171, 204 180, 209 190 C 192 182, 176 186, 154 198 C 130 212, 108 226, 84 226 C 64 226, 54 206, 44 185 Z"/><path fill="#E8B95A" d="M 130 228 C 150 216, 172 203, 190 201 C 207 199, 218 209, 216 220 C 214 226, 210 228, 203 228 H 130 Z"/></g></svg></div>
+          <span>128px</span>
+        </div>
+        </div>
+    </section>
+
+
+    <section class="panel">
+      <h2>Context Checks</h2>
+      <div class="contexts">
+        <div class="context" style="--ctx-bg:#090A0C;--ctx-fg:#F6F7F9">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="lux-inverse-t lux-inverse-d"><title id="lux-inverse-t">Lux Inverse Mark</title><desc id="lux-inverse-d">Folded Ribbon L mark in Photon White with an Alpenglow Gold under-facet for dark backgrounds.</desc><g><path fill="#F6F7F9" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/><path fill="#F6F7F9" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/><path fill="#E8B95A" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/></g></svg>
+          <span>Dark Optical Lab (#090A0C)</span>
+        </div>
+        <div class="context" style="--ctx-bg:#F5F3EE;--ctx-fg:#090A0C">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="lux-primary-t lux-primary-d"><title id="lux-primary-t">Lux Primary Mark</title><desc id="lux-primary-d">Folded Ribbon L mark in Obsidian ink with a warm Alpenglow Gold under-facet.</desc><g><path fill="#090A0C" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/><path fill="#090A0C" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/><path fill="#D49A2A" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/></g></svg>
+          <span>Optical Paper (#F5F3EE)</span>
+        </div>
+        <div class="context" style="--ctx-bg:#E8B95A;--ctx-fg:#090A0C">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="lux-mono-t lux-mono-d"><title id="lux-mono-t">Lux Monochrome Mark</title><desc id="lux-mono-d">Single-color Folded Ribbon L mark inheriting currentColor with clean negative-space fold gaps.</desc><g><path fill="currentColor" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/><path fill="currentColor" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/><path fill="currentColor" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/></g></svg>
+          <span>Alpenglow Gold (#E8B95A)</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel notes">
+      <h2>Motion And Accessibility</h2>
+      <p>lux-animated.svg unfolds smoothly over 1.3s using CSS transforms and opacity only, resting on the static mark, with full prefers-reduced-motion fallback.</p>
+      <p>Preview CSS also honors <code>prefers-reduced-motion</code>.</p>
+    </section>
+  </main>
+</body>
+</html>

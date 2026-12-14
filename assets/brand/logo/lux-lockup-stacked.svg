@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 336" width="320" height="336" role="img" aria-labelledby="lux-lockup-stacked-t lux-lockup-stacked-d">
+  <title id="lux-lockup-stacked-t">Lux Stacked Lockup</title>
+  <desc id="lux-lockup-stacked-d">Folded Ribbon L mark centered vertically above the lowercase lux wordmark for hero and square spaces.</desc>
+  <g transform="translate(52 20) scale(0.84)">
+    <path fill="#F6F7F9" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/>
+    <path fill="#F6F7F9" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/>
+    <path fill="#E8B95A" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/>
+  </g>
+  <g fill="#F6F7F9" transform="translate(81 234) scale(0.72)">
+    <path data-letter="l" d="M 4 8 H 23 V 104 H 4 Z"/>
+    <path data-letter="u" d="M 44 33 H 63 V 72 C 63 84, 70 90, 81 90 C 92 90, 99 83, 99 70 V 33 H 118 V 104 H 100 V 93 C 94 101, 85 106, 73 106 C 55 106, 44 94, 44 74 Z"/>
+    <path data-letter="x" d="M 136 33 H 158 L 175 58 L 192 33 H 214 L 186 68 L 216 104 H 194 L 175 78 L 156 104 H 134 L 164 68 Z"/>
+  </g>
+</svg>
