@@ -123,7 +123,7 @@ pub async fn fetch_cluster_nodes(router: &HedgedRpcRouter) -> ReadResult<Vec<Rpc
 }
 
 /// Agave v4.5 `getVatActiveSetRankMap` response containing epoch validator BLS12-381 keys & stakes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VatActiveSetRankMap {
     pub epoch: u64,
     pub total_stake: u64,
@@ -134,7 +134,64 @@ pub async fn fetch_vat_active_set_rank_map(
     router: &HedgedRpcRouter,
     slot: u64,
 ) -> ReadResult<VatActiveSetRankMap> {
-    let res = router.call("getVatActiveSetRankMap", json!([slot])).await?;
+    fetch_vat_active_set_rank_map_quorum(router, slot, 1).await
+}
+
+/// Fetches `getVatActiveSetRankMap` with optional multi-peer quorum verification (`quorum >= 2`)
+/// to prevent a single malicious RPC from spoofing validator BLS public keys.
+pub async fn fetch_vat_active_set_rank_map_quorum(
+    router: &HedgedRpcRouter,
+    slot: u64,
+    quorum: usize,
+) -> ReadResult<VatActiveSetRankMap> {
+    if quorum <= 1 {
+        let res = router.call("getVatActiveSetRankMap", json!([slot])).await?;
+        return parse_vat_rank_map(&res, slot);
+    }
+
+    let target = quorum.saturating_add(1);
+    let responses = router
+        .call_many("getVatActiveSetRankMap", json!([slot]), target)
+        .await?;
+    let mut parsed = Vec::with_capacity(responses.len());
+    for (url, res) in responses {
+        if let Ok(map) = parse_vat_rank_map(&res, slot) {
+            parsed.push((url, map));
+        }
+    }
+    let respondents = parsed.len();
+    if respondents < quorum {
+        return Err(ReadError::InsufficientQuorumPeers {
+            required: quorum,
+            available: respondents,
+        });
+    }
+
+    let mut best_idx: Option<usize> = None;
+    let mut best_count = 0usize;
+    for i in 0..parsed.len() {
+        let count = parsed.iter().filter(|(_, m)| *m == parsed[i].1).count();
+        if count > best_count {
+            best_count = count;
+            best_idx = Some(i);
+        }
+    }
+    let Some(win_i) = best_idx.filter(|_| best_count >= quorum) else {
+        return Err(ReadError::QuorumMismatch {
+            required: quorum,
+            respondents,
+        });
+    };
+    let winning = parsed[win_i].1.clone();
+    for (url, map) in &parsed {
+        if *map != winning {
+            router.penalize_equivocation(url);
+        }
+    }
+    Ok(winning)
+}
+
+fn parse_vat_rank_map(res: &Value, slot: u64) -> ReadResult<VatActiveSetRankMap> {
     let val = res
         .get("value")
         .filter(|v| !v.is_null())

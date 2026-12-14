@@ -162,7 +162,7 @@ async fn coalesces_concurrent_reads_decodes_zstd_and_caches_hits() {
         "cached reads must trigger 0 RPC calls"
     );
 
-    // Sliced read fetches exact byte slice!
+    // Sliced read on cached full account is satisfied locally with 0 additional RPC calls!
     let slice_opts = ReadOptions {
         commitment: Commitment::Confirmed,
         data_slice: Some(DataSlice {
@@ -172,6 +172,16 @@ async fn coalesces_concurrent_reads_decodes_zstd_and_caches_hits() {
         ..ReadOptions::default()
     };
     let (acc, _) = engine.get_account(keys[0], slice_opts).await.unwrap();
+    assert_eq!(acc.unwrap().data, b"lux");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "local slice from cached full account must trigger 0 RPC calls"
+    );
+
+    // Sliced read on an uncached key fetches exact byte slice over RPC.
+    let fresh_key = Keypair::generate().pubkey();
+    let (acc, _) = engine.get_account(fresh_key, slice_opts).await.unwrap();
     assert_eq!(acc.unwrap().data, b"lux");
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
@@ -313,6 +323,14 @@ async fn quorum_read_defeats_spoofed_peer_and_rejects_mismatch() {
         .unwrap();
     assert_eq!(acc.unwrap().lamports, 1_500_000);
     assert_eq!(slot, 502);
+    // PARP equivocation slashing: lying peer at the same slot must be quarantined!
+    assert_eq!(engine.metrics().equivocations_slashed, 1);
+    let liar_ep = engine
+        .endpoints()
+        .into_iter()
+        .find(|e| e.url == liar)
+        .expect("liar endpoint snapshot");
+    assert!(!liar_ep.healthy);
 
     // 1 honest + 1 lying peer -> quorum 2 must reject with QuorumMismatch!
     let split = ReadEngine::new(ReadConfig {
@@ -327,4 +345,67 @@ async fn quorum_read_defeats_spoofed_peer_and_rejects_mismatch() {
         .await
         .unwrap_err();
     assert!(matches!(err, ReadError::QuorumMismatch { required: 2, .. }));
+}
+
+#[test]
+fn sieve_cache_retains_hot_keys_enforces_byte_cap_and_ws_invalidates_slices() {
+    use lux_read::{
+        AccountData,
+        cache::{AccountCache, CacheKey, ReadMetrics},
+    };
+
+    let metrics = Arc::new(ReadMetrics::default());
+    // 64 entries max, 64 KiB byte cap.
+    let cache = AccountCache::with_max_bytes(64, 64 * 1024, Duration::from_secs(30), metrics);
+
+    let hot = Keypair::generate().pubkey();
+    let hot_key = CacheKey {
+        pubkey: hot,
+        slice: None,
+        commitment: Commitment::Confirmed,
+    };
+    let mk_acc = |len: usize, lamports: u64| AccountData {
+        lamports,
+        owner: SYSTEM_PROGRAM_ID,
+        executable: false,
+        rent_epoch: 0,
+        space: len as u64,
+        data: vec![0xAB; len],
+    };
+
+    cache.upsert(hot_key, Some(mk_acc(256, 42)), 10);
+    // Touch hot key so SIEVE marks visited = true.
+    assert_eq!(cache.get(&hot_key, None).unwrap().0.unwrap().lamports, 42);
+
+    // Flood 96 one-hit cold entries (1 KiB each > 64 KiB cap) -> SIEVE must retain `hot` and obey byte cap!
+    for i in 0..96u64 {
+        let cold = Keypair::generate().pubkey();
+        let ck = CacheKey {
+            pubkey: cold,
+            slice: None,
+            commitment: Commitment::Confirmed,
+        };
+        cache.upsert(ck, Some(mk_acc(1024, i)), 10);
+        // Re-touch hot periodically like a real mint/config account.
+        if i % 20 == 0 {
+            let _ = cache.get(&hot_key, None);
+        }
+    }
+    assert!(cache.bytes_used() <= 64 * 1024);
+    assert_eq!(cache.get(&hot_key, None).unwrap().0.unwrap().lamports, 42);
+
+    // WS account update must invalidate sliced views in O(1) while updating full account.
+    let slice_key = CacheKey {
+        pubkey: hot,
+        slice: Some(DataSlice {
+            offset: 0,
+            length: 4,
+        }),
+        commitment: Commitment::Confirmed,
+    };
+    cache.upsert(slice_key, Some(mk_acc(4, 42)), 10);
+    cache.upsert_from_ws(hot, Commitment::Confirmed, Some(mk_acc(256, 99)), 11);
+    let (sliced_after_ws, slot) = cache.get(&slice_key, None).unwrap();
+    assert_eq!(slot, 11);
+    assert_eq!(sliced_after_ws.unwrap().lamports, 99);
 }

@@ -1,4 +1,5 @@
-//! EWMA latency-scored, circuit-broken, hedged HTTP/2+zstd JSON-RPC router.
+//! EWMA + rolling p90 latency-scored, circuit-broken, budgeted-hedged HTTP/2+zstd JSON-RPC router
+//! with pre-serialized `Bytes` payloads and PARP-style quorum equivocation slashing.
 
 use std::{
     sync::{
@@ -8,57 +9,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use reqwest::Client;
-use serde::Serialize;
+use bytes::Bytes;
+use reqwest::{Client, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
-use tracing::debug;
+use tracing::{debug, warn};
 
-use crate::{ReadError, ReadResult, cache::ReadMetrics};
+pub use crate::endpoint::EndpointSnapshot;
+use crate::{ReadError, ReadResult, cache::ReadMetrics, endpoint::EndpointState};
 
-const EWMA_ALPHA: f64 = 0.25;
-const CIRCUIT_BREAKER_THRESHOLD: u32 = 3;
-const CIRCUIT_BREAKER_COOLDOWN: Duration = Duration::from_secs(15);
 const SPREAD_MAX_PEERS: usize = 4;
 const SPREAD_LATENCY_FACTOR: f64 = 1.5;
 
-#[derive(Clone, Debug)]
-struct EndpointState {
-    url: String,
-    ewma_ms: f64,
-    consecutive_errors: u32,
-    open_until: Option<Instant>,
-    total_ok: u64,
-    total_err: u64,
-}
-
-impl EndpointState {
-    fn new(url: String) -> Self {
-        Self {
-            url,
-            ewma_ms: 50.0,
-            consecutive_errors: 0,
-            open_until: None,
-            total_ok: 0,
-            total_err: 0,
-        }
-    }
-
-    fn is_healthy(&self, now: Instant) -> bool {
-        self.open_until.is_none_or(|until| now >= until)
-    }
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct EndpointSnapshot {
-    pub url: String,
-    pub ewma_ms: f64,
-    pub healthy: bool,
-    pub total_ok: u64,
-    pub total_err: u64,
-}
-
-/// Multi-endpoint JSON-RPC router with EWMA scoring, circuit breaker, and tail-latency hedging.
+/// Multi-endpoint JSON-RPC router with EWMA scoring, adaptive p90 hedging, and equivocation slashing.
 #[derive(Clone)]
 pub struct HedgedRpcRouter {
     http: Client,
@@ -139,14 +102,20 @@ impl HedgedRpcRouter {
             .read()
             .expect("endpoints lock")
             .iter()
-            .map(|e| EndpointSnapshot {
-                url: e.url.clone(),
-                ewma_ms: (e.ewma_ms * 100.0).round() / 100.0,
-                healthy: e.is_healthy(now),
-                total_ok: e.total_ok,
-                total_err: e.total_err,
-            })
+            .map(|e| e.snapshot(now))
             .collect()
+    }
+
+    /// Quarantines an RPC endpoint caught returning minority conflicting state for the same slot.
+    pub fn penalize_equivocation(&self, url: &str) {
+        self.metrics
+            .equivocations_slashed
+            .fetch_add(1, Ordering::Relaxed);
+        let mut eps = self.endpoints.write().expect("endpoints lock");
+        if let Some(ep) = eps.iter_mut().find(|e| e.url == url) {
+            ep.penalize_equivocation();
+            warn!(%url, "quarantined rpc endpoint after quorum equivocation");
+        }
     }
 
     fn ranked_urls(&self, spread: bool) -> Vec<String> {
@@ -173,39 +142,69 @@ impl HedgedRpcRouter {
         urls
     }
 
+    fn adaptive_hedge_delay(&self, primary_url: &str) -> Option<Duration> {
+        if self.hedge_after.is_zero() {
+            return None;
+        }
+        // Cap hedge amplification to ~10% of total RPC calls (with small initial burst allowance).
+        let calls = self.metrics.rpc_calls.load(Ordering::Relaxed);
+        let hedges = self.metrics.hedged_dispatches.load(Ordering::Relaxed);
+        if hedges.saturating_mul(10) > calls.saturating_add(20) {
+            return None;
+        }
+        let eps = self.endpoints.read().expect("endpoints lock");
+        let max_ms = (self.hedge_after.as_millis() as f64 * 3.0).max(250.0);
+        let p90 = eps
+            .iter()
+            .find(|e| e.url == primary_url)
+            .and_then(EndpointState::p90_ms);
+        let ms = match p90 {
+            Some(v) => v.clamp(10.0, max_ms),
+            None => self.hedge_after.as_millis() as f64,
+        };
+        Some(Duration::from_millis(ms.ceil() as u64))
+    }
+
     fn record_ok(&self, url: &str, elapsed: Duration) {
         let ms = elapsed.as_secs_f64() * 1000.0;
         let mut eps = self.endpoints.write().expect("endpoints lock");
         if let Some(ep) = eps.iter_mut().find(|e| e.url == url) {
-            ep.ewma_ms = if ep.total_ok == 0 {
-                ms
-            } else {
-                EWMA_ALPHA * ms + (1.0 - EWMA_ALPHA) * ep.ewma_ms
-            };
-            ep.consecutive_errors = 0;
-            ep.open_until = None;
-            ep.total_ok += 1;
+            ep.record_ok(ms);
         }
     }
 
     fn record_err(&self, url: &str) {
         self.metrics.rpc_errors.fetch_add(1, Ordering::Relaxed);
         let mut eps = self.endpoints.write().expect("endpoints lock");
-        if let Some(ep) = eps.iter_mut().find(|e| e.url == url) {
-            ep.total_err += 1;
-            ep.consecutive_errors += 1;
-            ep.ewma_ms = (ep.ewma_ms * 1.5).min(10_000.0);
-            if ep.consecutive_errors >= CIRCUIT_BREAKER_THRESHOLD {
-                ep.open_until = Some(Instant::now() + CIRCUIT_BREAKER_COOLDOWN);
-                debug!(%url, "opened rpc circuit breaker");
-            }
+        if let Some(ep) = eps.iter_mut().find(|e| e.url == url)
+            && ep.record_err()
+        {
+            debug!(%url, "opened rpc circuit breaker");
         }
     }
 
-    async fn send_once(&self, url: &str, body: &Value) -> ReadResult<Value> {
+    fn encode_request(&self, method: &str, params: Value) -> Bytes {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let raw = serde_json::to_vec(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }))
+        .unwrap_or_default();
+        Bytes::from(raw)
+    }
+
+    async fn send_once(&self, url: &str, body: Bytes) -> ReadResult<Value> {
         self.metrics.rpc_calls.fetch_add(1, Ordering::Relaxed);
         let start = Instant::now();
-        let resp = self.http.post(url).json(body).send().await;
+        let resp = self
+            .http
+            .post(url)
+            .header(CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await;
         let resp = match resp {
             Ok(r) => r,
             Err(e) => {
@@ -248,8 +247,9 @@ impl HedgedRpcRouter {
                 .and_then(Value::as_str)
                 .unwrap_or("unknown rpc error")
                 .to_string();
-            // Transport/overload errors trip breaker; pure user errors (-32602) do not.
-            if code != -32602 {
+            // Do not trip circuit breaker on user param errors (-32602) or disabled methods (-32601,
+            // e.g. wide-scan `getProgramAccounts` on minimal Agave v5.0 / open gossip validators).
+            if code != -32602 && code != -32601 {
                 self.record_err(url);
             }
             if code == -32429 {
@@ -264,28 +264,24 @@ impl HedgedRpcRouter {
         Ok(parsed.get("result").cloned().unwrap_or(Value::Null))
     }
 
-    /// Executes a JSON-RPC call with EWMA load-spreading, tail hedging, and automatic failover.
+    /// Executes a JSON-RPC call with EWMA load-spreading, adaptive p90 hedging, and failover.
     pub async fn call(&self, method: &str, params: Value) -> ReadResult<Value> {
         let urls = self.ranked_urls(true);
         if urls.is_empty() {
             return Err(ReadError::NoHealthyEndpoints);
         }
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let body = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        });
+        let body = self.encode_request(method, params);
 
         let mut last_err: Option<ReadError> = None;
         let mut idx = 0;
 
         while idx < urls.len() {
             let primary_url = urls[idx].clone();
-            if idx + 1 < urls.len() && !self.hedge_after.is_zero() {
+            if idx + 1 < urls.len()
+                && let Some(delay) = self.adaptive_hedge_delay(&primary_url)
+            {
                 let secondary_url = urls[idx + 1].clone();
-                let mut primary = Box::pin(self.send_once(&primary_url, &body));
+                let mut primary = Box::pin(self.send_once(&primary_url, body.clone()));
                 tokio::select! {
                     res = &mut primary => match res {
                         Ok(v) => return Ok(v),
@@ -294,8 +290,9 @@ impl HedgedRpcRouter {
                             idx += 1;
                         }
                     },
-                    _ = tokio::time::sleep(self.hedge_after) => {
-                        let secondary = Box::pin(self.send_once(&secondary_url, &body));
+                    _ = tokio::time::sleep(delay) => {
+                        self.metrics.hedged_dispatches.fetch_add(1, Ordering::Relaxed);
+                        let secondary = Box::pin(self.send_once(&secondary_url, body.clone()));
                         tokio::select! {
                             res = primary => match res {
                                 Ok(v) => return Ok(v),
@@ -318,7 +315,7 @@ impl HedgedRpcRouter {
                     }
                 }
             } else {
-                match self.send_once(&primary_url, &body).await {
+                match self.send_once(&primary_url, body.clone()).await {
                     Ok(v) => return Ok(v),
                     Err(e) => {
                         last_err = Some(e);
@@ -330,8 +327,8 @@ impl HedgedRpcRouter {
         Err(last_err.unwrap_or(ReadError::NoHealthyEndpoints))
     }
 
-    /// Dispatches the same JSON-RPC request concurrently to up to `target_peers` distinct healthy
-    /// endpoints for multi-peer quorum verification.
+    /// Dispatches the same pre-serialized JSON-RPC request concurrently to up to `target_peers`
+    /// distinct healthy endpoints for multi-peer quorum verification.
     pub async fn call_many(
         &self,
         method: &str,
@@ -342,20 +339,14 @@ impl HedgedRpcRouter {
         if urls.is_empty() {
             return Err(ReadError::NoHealthyEndpoints);
         }
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let body = Arc::new(json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        }));
+        let body = self.encode_request(method, params);
 
         let mut join_set = JoinSet::new();
         for url in urls.into_iter().take(target_peers.max(1)) {
             let router = self.clone();
-            let body = body.clone();
+            let req_body = body.clone();
             join_set.spawn(async move {
-                let res = router.send_once(&url, &body).await;
+                let res = router.send_once(&url, req_body).await;
                 (url, res)
             });
         }

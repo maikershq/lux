@@ -1,4 +1,4 @@
-//! Slot-aware bounded account cache and atomic read-plane metrics.
+//! Slot-aware SIEVE account cache (byte-weighted, `Arc` zero-copy, local slicing, O(1) WS invalidation).
 
 use std::{
     sync::{
@@ -12,7 +12,11 @@ use dashmap::DashMap;
 use lux_wire::types::Pubkey;
 use serde::Serialize;
 
-use crate::{AccountData, Commitment, DataSlice};
+use crate::{AccountData, Commitment, DataSlice, sieve::SieveCache};
+
+/// Default upper bound on cached account payload bytes (`16 MiB`, protects `~20 MiB` RSS budget).
+pub const DEFAULT_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
+const ENTRY_OVERHEAD_BYTES: usize = 160;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CacheKey {
@@ -23,7 +27,7 @@ pub struct CacheKey {
 
 #[derive(Clone, Debug)]
 pub struct CachedAccount {
-    pub value: Option<AccountData>,
+    pub value: Option<Arc<AccountData>>,
     pub slot: u64,
     pub inserted_at: Instant,
 }
@@ -38,6 +42,8 @@ pub struct ReadMetrics {
     pub ws_slot_updates: AtomicU64,
     pub ws_account_updates: AtomicU64,
     pub hedged_wins: AtomicU64,
+    pub hedged_dispatches: AtomicU64,
+    pub equivocations_slashed: AtomicU64,
     pub rpc_calls: AtomicU64,
     pub rpc_errors: AtomicU64,
 }
@@ -47,6 +53,7 @@ pub struct ReadMetricsSnapshot {
     pub cache_hits: u64,
     pub cache_misses: u64,
     pub cache_entries: usize,
+    pub cache_bytes: u64,
     pub hit_rate: f64,
     pub coalesced_requests: u64,
     pub coalesced_batches: u64,
@@ -54,13 +61,19 @@ pub struct ReadMetricsSnapshot {
     pub ws_slot_updates: u64,
     pub ws_account_updates: u64,
     pub hedged_wins: u64,
+    pub equivocations_slashed: u64,
     pub rpc_calls: u64,
     pub rpc_errors: u64,
     pub current_slot: u64,
 }
 
 impl ReadMetrics {
-    pub fn snapshot(&self, cache_entries: usize, current_slot: u64) -> ReadMetricsSnapshot {
+    pub fn snapshot(
+        &self,
+        cache_entries: usize,
+        cache_bytes: u64,
+        current_slot: u64,
+    ) -> ReadMetricsSnapshot {
         let hits = self.cache_hits.load(Ordering::Relaxed);
         let misses = self.cache_misses.load(Ordering::Relaxed);
         let total = hits + misses;
@@ -70,6 +83,7 @@ impl ReadMetrics {
             cache_hits: hits,
             cache_misses: misses,
             cache_entries,
+            cache_bytes,
             hit_rate: if total == 0 {
                 0.0
             } else {
@@ -85,6 +99,7 @@ impl ReadMetrics {
             ws_slot_updates: self.ws_slot_updates.load(Ordering::Relaxed),
             ws_account_updates: self.ws_account_updates.load(Ordering::Relaxed),
             hedged_wins: self.hedged_wins.load(Ordering::Relaxed),
+            equivocations_slashed: self.equivocations_slashed.load(Ordering::Relaxed),
             rpc_calls: self.rpc_calls.load(Ordering::Relaxed),
             rpc_errors: self.rpc_errors.load(Ordering::Relaxed),
             current_slot,
@@ -92,60 +107,109 @@ impl ReadMetrics {
     }
 }
 
-/// Lock-free slot-aware account cache with TTL and bounded capacity.
+/// Lock-free-hit SIEVE slot-aware account cache with TTL, byte budget, local slicing, and O(1) WS index.
 #[derive(Clone)]
 pub struct AccountCache {
-    entries: Arc<DashMap<CacheKey, CachedAccount>>,
-    capacity: usize,
+    entries: Arc<SieveCache<CacheKey, CachedAccount>>,
+    pubkey_index: Arc<DashMap<Pubkey, Vec<CacheKey>>>,
     ttl: Duration,
     metrics: Arc<ReadMetrics>,
 }
 
 impl AccountCache {
     pub fn new(capacity: usize, ttl: Duration, metrics: Arc<ReadMetrics>) -> Self {
+        Self::with_max_bytes(capacity, DEFAULT_CACHE_MAX_BYTES, ttl, metrics)
+    }
+
+    pub fn with_max_bytes(
+        capacity: usize,
+        max_bytes: usize,
+        ttl: Duration,
+        metrics: Arc<ReadMetrics>,
+    ) -> Self {
         Self {
-            entries: Arc::new(DashMap::with_capacity(capacity.min(4096))),
-            capacity: capacity.max(64),
+            entries: Arc::new(SieveCache::new(capacity, max_bytes)),
+            pubkey_index: Arc::new(DashMap::with_capacity(capacity.min(4096))),
             ttl,
             metrics,
         }
     }
 
+    /// Fetches cached account (or slices a cached full account locally with 0 RPC calls).
     pub fn get(&self, key: &CacheKey, min_slot: Option<u64>) -> Option<(Option<AccountData>, u64)> {
-        if let Some(entry) = self.entries.get(key) {
-            let fresh = entry.inserted_at.elapsed() <= self.ttl;
-            let slot_ok = min_slot.is_none_or(|min| entry.slot >= min);
-            if fresh && slot_ok {
+        if let Some(hit) = self.get_exact(key, min_slot) {
+            self.metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
+            return Some(hit);
+        }
+        // Local slice optimization: serve any `dataSlice` (including `{0, 0}` balances) from a
+        // fresh cached full account without touching upstream RPC.
+        if let Some(slice) = key.slice {
+            let full_key = CacheKey {
+                pubkey: key.pubkey,
+                slice: None,
+                commitment: key.commitment,
+            };
+            if let Some((full_val, slot)) = self.get_exact_arc(&full_key, min_slot) {
+                let sliced = full_val.map(|acc| slice_account(&acc, slice));
                 self.metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
-                return Some((entry.value.clone(), entry.slot));
+                return Some((sliced, slot));
             }
         }
         self.metrics.cache_misses.fetch_add(1, Ordering::Relaxed);
         None
     }
 
-    pub fn upsert(&self, key: CacheKey, value: Option<AccountData>, slot: u64) {
-        if self.entries.len() >= self.capacity {
-            self.evict_stale_or_oldest();
-        }
-        let now = Instant::now();
-        self.entries
-            .entry(key)
-            .and_modify(|existing| {
-                if slot >= existing.slot || existing.inserted_at.elapsed() > self.ttl {
-                    existing.value = value.clone();
-                    existing.slot = slot;
-                    existing.inserted_at = now;
-                }
-            })
-            .or_insert(CachedAccount {
-                value,
-                slot,
-                inserted_at: now,
-            });
+    fn get_exact(
+        &self,
+        key: &CacheKey,
+        min_slot: Option<u64>,
+    ) -> Option<(Option<AccountData>, u64)> {
+        self.get_exact_arc(key, min_slot)
+            .map(|(v, slot)| (v.map(|a| (*a).clone()), slot))
     }
 
-    /// Applies a live WebSocket account notification directly into the cache and invalidates stale slices.
+    fn get_exact_arc(
+        &self,
+        key: &CacheKey,
+        min_slot: Option<u64>,
+    ) -> Option<(Option<Arc<AccountData>>, u64)> {
+        let ttl = self.ttl;
+        self.entries
+            .get_with(key, |entry| {
+                let fresh = entry.inserted_at.elapsed() <= ttl;
+                let slot_ok = min_slot.is_none_or(|min| entry.slot >= min);
+                if fresh && slot_ok {
+                    Some((entry.value.clone(), entry.slot))
+                } else {
+                    None
+                }
+            })
+            .flatten()
+    }
+
+    pub fn upsert(&self, key: CacheKey, value: Option<AccountData>, slot: u64) {
+        let now = Instant::now();
+        let weight = ENTRY_OVERHEAD_BYTES + value.as_ref().map_or(0, |a| a.data.len());
+        let arc_val = value.map(Arc::new);
+        let ttl = self.ttl;
+        let evicted = self.entries.upsert(
+            key,
+            CachedAccount {
+                value: arc_val,
+                slot,
+                inserted_at: now,
+            },
+            weight,
+            |existing| slot >= existing.slot || existing.inserted_at.elapsed() > ttl,
+        );
+        self.index_insert(key);
+        for ek in evicted {
+            self.index_remove(&ek);
+        }
+    }
+
+    /// Applies a live WebSocket account notification directly into the cache and invalidates
+    /// stale sliced views in O(slices_for_pubkey) instead of scanning all cache shards.
     pub fn upsert_from_ws(
         &self,
         pubkey: Pubkey,
@@ -153,8 +217,15 @@ impl AccountCache {
         value: Option<AccountData>,
         slot: u64,
     ) {
-        self.entries
-            .retain(|k, _| !(k.pubkey == pubkey && k.slice.is_some()));
+        let stale_slices: Vec<CacheKey> = self
+            .pubkey_index
+            .get(&pubkey)
+            .map(|keys| keys.iter().copied().filter(|k| k.slice.is_some()).collect())
+            .unwrap_or_default();
+        for k in stale_slices {
+            self.entries.remove(&k);
+            self.index_remove(&k);
+        }
         let key = CacheKey {
             pubkey,
             slice: None,
@@ -167,7 +238,11 @@ impl AccountCache {
     }
 
     pub fn invalidate_pubkey(&self, pubkey: &Pubkey) {
-        self.entries.retain(|k, _| k.pubkey != *pubkey);
+        if let Some((_, keys)) = self.pubkey_index.remove(pubkey) {
+            for k in keys {
+                self.entries.remove(&k);
+            }
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -178,22 +253,39 @@ impl AccountCache {
         self.entries.is_empty()
     }
 
-    fn evict_stale_or_oldest(&self) {
-        let ttl = self.ttl;
-        self.entries.retain(|_, v| v.inserted_at.elapsed() <= ttl);
-        if self.entries.len() < self.capacity {
-            return;
+    pub fn bytes_used(&self) -> u64 {
+        self.entries.bytes_used()
+    }
+
+    fn index_insert(&self, key: CacheKey) {
+        let mut entry = self.pubkey_index.entry(key.pubkey).or_default();
+        if !entry.contains(&key) {
+            entry.push(key);
         }
-        // Drop roughly 1/8th of entries when still full to keep eviction amortized O(1).
-        let to_drop = (self.capacity / 8).max(1);
-        let keys: Vec<CacheKey> = self
-            .entries
-            .iter()
-            .take(to_drop)
-            .map(|r| *r.key())
-            .collect();
-        for k in keys {
-            self.entries.remove(&k);
+    }
+
+    fn index_remove(&self, key: &CacheKey) {
+        let mut remove_bucket = false;
+        if let Some(mut entry) = self.pubkey_index.get_mut(&key.pubkey) {
+            entry.retain(|k| k != key);
+            remove_bucket = entry.is_empty();
         }
+        if remove_bucket {
+            self.pubkey_index
+                .remove_if(&key.pubkey, |_, v| v.is_empty());
+        }
+    }
+}
+
+fn slice_account(acc: &AccountData, slice: DataSlice) -> AccountData {
+    let start = slice.offset.min(acc.data.len());
+    let end = start.saturating_add(slice.length).min(acc.data.len());
+    AccountData {
+        lamports: acc.lamports,
+        owner: acc.owner,
+        executable: acc.executable,
+        rent_epoch: acc.rent_epoch,
+        space: acc.space,
+        data: acc.data[start..end].to_vec(),
     }
 }

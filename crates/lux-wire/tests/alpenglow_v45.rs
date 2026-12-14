@@ -4,9 +4,9 @@ use lux_wire::{
         BlockComponent, BlockFinalizationCert, BlockMarker, VotesAggregate, decode_block_component,
     },
     bls::{
-        ALPENGLOW_BLS_DST, BlsValidatorEntry, FinalizationKind, decode_base2_bitmap,
-        encode_base2_bitmap, verify_block_finalization_cert, vote_payload_finalize,
-        vote_payload_notar,
+        ALPENGLOW_BLS_DST, BlsValidatorEntry, EpochBlsKeyset, FinalityCertVerifier,
+        FinalizationKind, decode_base2_bitmap, encode_base2_bitmap, verify_block_finalization_cert,
+        vote_payload_finalize, vote_payload_notar,
     },
     codec::WireWriter,
     tx::{
@@ -184,4 +184,38 @@ fn alpenglow_bls_finalization_cert_fast_slow_footer_and_rejections() {
     // Reject non-zero trailing padding bit in Base2 bitmap.
     let bad_bitmap = vec![0u8, 5, 0, 0b1000_0001];
     assert!(decode_base2_bitmap(&bad_bitmap, 5).is_err());
+
+    // EpochBlsKeyset reuse: all-signers O(1) path (5/5), majority subtraction (4/5), and Slow shared pairing.
+    let keyset = EpochBlsKeyset::new(900, total_stake, &validators).unwrap();
+    assert_eq!(keyset.epoch(), 900);
+    let all_sigs: Vec<_> = sks
+        .iter()
+        .map(|sk| sk.sign(&notar_msg, ALPENGLOW_BLS_DST, &[]))
+        .collect();
+    let all_cert = BlockFinalizationCert {
+        slot,
+        block_id,
+        final_aggregate: VotesAggregate {
+            signature_compressed: AggregateSignature::aggregate(
+                &all_sigs.iter().collect::<Vec<_>>(),
+                true,
+            )
+            .unwrap()
+            .to_signature()
+            .to_bytes(),
+            bitmap: encode_base2_bitmap(&[0, 1, 2, 3, 4], 5),
+        },
+        notar_aggregate: None,
+    };
+    let all_rep = keyset.verify_cert(&all_cert, shred_version).unwrap();
+    assert_eq!(all_rep.final_signers, 5);
+    assert_eq!(all_rep.final_stake, 1_000);
+    assert_eq!(
+        keyset.verify_cert(&fast_cert, shred_version).unwrap().kind,
+        FinalizationKind::Fast
+    );
+    assert_eq!(
+        keyset.verify_cert(&slow_cert, shred_version).unwrap().kind,
+        FinalizationKind::Slow
+    );
 }

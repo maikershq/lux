@@ -1,8 +1,27 @@
 //! Reed-Solomon FEC recovery for Merkle shreds plus deterministic FEC test builder.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, Mutex, OnceLock},
+};
 
 use reed_solomon_erasure::galois_8::ReedSolomon;
+
+type RsCodecMap = HashMap<(usize, usize), Arc<ReedSolomon>>;
+
+fn cached_reed_solomon(num_data: usize, num_code: usize) -> WireResult<Arc<ReedSolomon>> {
+    static CACHE: OnceLock<Mutex<RsCodecMap>> = OnceLock::new();
+    let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().expect("rs codec cache lock");
+    if let Some(codec) = guard.get(&(num_data, num_code)) {
+        return Ok(codec.clone());
+    }
+    let codec = Arc::new(
+        ReedSolomon::new(num_data, num_code).map_err(|e| WireError::FecError(e.to_string()))?,
+    );
+    guard.insert((num_data, num_code), codec.clone());
+    Ok(codec)
+}
 
 use super::{
     CodeShred, DataShred, FLAG_LAST_SHRED_IN_SLOT, ParsedShred, SIZE_OF_CODE_HEADERS,
@@ -84,8 +103,7 @@ impl FecSetAssembler {
             }
         }
 
-        let rs =
-            ReedSolomon::new(num_data, num_code).map_err(|e| WireError::FecError(e.to_string()))?;
+        let rs = cached_reed_solomon(num_data, num_code)?;
         rs.reconstruct(&mut shards)
             .map_err(|e| WireError::FecError(e.to_string()))?;
 
@@ -169,7 +187,7 @@ pub fn build_test_fec_set(
     for _ in 0..num_code {
         shards.push(vec![0u8; shard_len]);
     }
-    let rs = ReedSolomon::new(num_data, num_code).expect("valid RS params");
+    let rs = cached_reed_solomon(num_data, num_code).expect("valid RS params");
     rs.encode(&mut shards).expect("RS encode");
 
     let mut all = data_packets;

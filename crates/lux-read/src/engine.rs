@@ -20,7 +20,7 @@ use crate::{
     router::{EndpointSnapshot, HedgedRpcRouter},
     rpc_meta::{
         fetch_cluster_nodes, fetch_epoch_info, fetch_leader_schedule, fetch_signature_statuses,
-        fetch_signature_statuses_with_options, fetch_vat_active_set_rank_map,
+        fetch_signature_statuses_with_options, fetch_vat_active_set_rank_map_quorum,
     },
     ws::WsInvalidator,
 };
@@ -365,7 +365,7 @@ impl ReadEngine {
     }
 
     pub async fn get_vat_active_set_rank_map(&self, slot: u64) -> ReadResult<VatActiveSetRankMap> {
-        fetch_vat_active_set_rank_map(&self.router, slot).await
+        fetch_vat_active_set_rank_map_quorum(&self.router, slot, self.quorum).await
     }
 
     pub async fn raw_json_rpc(&self, method: &str, params: Value) -> ReadResult<Value> {
@@ -393,8 +393,11 @@ impl ReadEngine {
     }
 
     pub fn metrics(&self) -> ReadMetricsSnapshot {
-        self.metrics
-            .snapshot(self.cache.len(), self.current_slot.load(Ordering::Relaxed))
+        self.metrics.snapshot(
+            self.cache.len(),
+            self.cache.bytes_used(),
+            self.current_slot.load(Ordering::Relaxed),
+        )
     }
 
     pub fn shutdown(&self) {

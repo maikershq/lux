@@ -3,9 +3,11 @@
 pub mod cache;
 pub mod coalescer;
 pub mod discovery;
+mod endpoint;
 pub mod engine;
 pub mod router;
 pub mod rpc_meta;
+pub mod sieve;
 pub mod ws;
 
 use lux_wire::types::Pubkey;
