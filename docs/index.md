@@ -26,6 +26,7 @@ AI-agent browsing map for `lux`.
 | [Production sidecar rollout: `jsonParsed`, `429` passthrough, and 7.97 MB container](./stories/01a2719b8d2f74a3-production-sidecar-jsonparsed-and-429.md) | Live sidecar benchmark (`21.9 MiB` RAM, `3,890` peers, `quorum: 2`, `28 ms` local `jsonParsed`, `5 ms` `getTokenSupply`, 1,984 Core assets synced in `1.26 s`, `0` fallbacks). |
 | [Agave v4.5 TxV1 and live Alpenglow BLS12-381 finality validation](./stories/01a271852bc17915-agave-v45-txv1-and-alpenglow-bls-verification.md) | Live Mainnet-Beta cryptographic verification of an Alpenglow `BlockFinalizationCert` (`413` validators, `82.17%` stake, `cert_verified: true`) plus `SIMD-0385` TxV1 builder and 150 ms confirm polling. |
 | [Frontier optimizations validation (Phases 1–3)](./stories/01a271d9e4c17a04-frontier-optimizations-validation.md) | Verification of all 3 optimization phases (`31` workspace tests, `0` clippy warnings, `7.03 MiB` stripped binary, live Mainnet pure-UDP `944` peers in `5 s`, and rejected traps). |
+| [Benchmark report (micro + Mainnet + localnet QUIC)](./stories/01a271dc5f8b7a05-benchmark-report.md) | Release microbenchmarks (`3.9 ns` TxV1 sig extract, `0.61 ms` 500-val BLS verify, `510.2 MiB/s` FEC, `11.90M ops/s` SIEVE) plus live Mainnet `--p2p-pool --quorum 2` proxy (`0.168 ms` p50, `5,325.9 req/s`, `856.4 ms` shreds+BLS) and localnet `0 ms` pre-warmed QUIC writes. |
 
 ## Other docs
 

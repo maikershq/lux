@@ -24,5 +24,8 @@ tracing-subscriber.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]
+blst.workspace = true
+lux-read = { path = "../lux-read" }
+reed-solomon-erasure.workspace = true
 reqwest.workspace = true
 zstd.workspace = true

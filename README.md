@@ -27,7 +27,10 @@ Measured on Apple Silicon (`arm64`, macOS `27.0.1`) against `solana-test-validat
 | Metric | Measured Value | Scope |
 | --- | --- | --- |
 | Release binary size | `7,370,800 bytes` (`7.03 MiB`) | `cargo build --release --bin lux` (`lto = "thin"`, `strip = "symbols"`, includes `blst`, `simd-accel` RS, batch Ed25519, SIEVE, multicast) |
-| Live Mainnet Alpenglow BLS finality proof | `cert_verified: true` (`413` validators, `82.17%` stake = `340.47M SOL`) | Live Mainnet slot `481,175,087` (`shreds --verify-cert`, `BlockFinalizationCert` Fast Finalization) |
+| Live Mainnet Alpenglow shreds + BLS proof | **`856.4 ms`** cold CLI (`352` shreds -> `237` entries -> `248` txs, `cert_verified: true`, `411` validators, `81.49%` stake) | Live Mainnet slot `481,241,938` (`shreds --verify-cert`, `EpochBlsKeyset` `0.61 ms` microbench / `36.4x` speedup) |
+| Live Mainnet `--p2p-pool --quorum 2` HTTP proxy | `42.93 ms` cold, **`0.129–0.173 ms`** warm p50, **`5,325.9 req/s`** burst (`0` RPCs across `453` warm reqs) | `lux serve --p2p-pool --quorum 2` (`3,786` peers, `8` probed RPCs, `9` pre-warmed QUIC conns, USDC `base64`/`base64+zstd`/`jsonParsed`/`getTokenSupply`/`getBalance`) |
+| Pre-warmed direct mTLS QUIC transfers (`5/5` WS) | **`handshake_ms = 0`**, **`write_ms = 0`**, `min = 313 ms` / `p50 = 463 ms` confirm | `bench_suite --localnet` against Agave `3.0.15` (`used_rpc_fallback: false`, `confirmed_via_ws: 5/5`) |
+| Release hot-path microbenchmarks (`M4 Max`) | `3.9 ns` TxV1 sig (`90.9x`), `0.61 ms` 500-val BLS (`36.4x`), `510.2 MiB/s` FEC, `84 ns` SIEVE (`11.90M ops/s`), `1.76x` batch Ed25519 | `cargo run --release -p lux-cli --example bench_suite` (full tables in [Benchmark Report](docs/stories/01a271dc5f8b7a05-benchmark-report.md)) |
 | Live Mainnet `--p2p-pool` daemon RSS | `24,992 KB` (`24.4 MiB`) | `3,770` Gossip peers + `5` probed open RPCs (`36.88 ms` fastest) + `4` live QUIC leader sessions + `--quorum 2` |
 | Pure UDP Mainnet-Beta Gossip | `1,009` peers in `5 s` (`3,769` in `10 s`) | Zero RPC calls (`--cluster mainnet --rpc "" --ws ""`) |
 | Pure UDP Mainnet Alpenglow shreds | `832` shreds -> `522` entries -> `530` txs -> exact PoH match | Live Mainnet slot `481,166,326` (`--rpc "" --ws "" shreds`), matched `getBlock` `blockhash` + `parentSlot` + `BlockFooterV1` |
@@ -182,6 +185,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - [Agave v4.5 TxV1 and Live Alpenglow BLS12-381 Finality Validation Story](docs/stories/01a271852bc17915-agave-v45-txv1-and-alpenglow-bls-verification.md)
 - [Production Sidecar Rollout: Local `jsonParsed`, `429` Passthrough, and 7.97 MB Container](docs/stories/01a2719b8d2f74a3-production-sidecar-jsonparsed-and-429.md)
 - [Frontier Optimizations Validation Story (Phases 1–3)](docs/stories/01a271d9e4c17a04-frontier-optimizations-validation.md)
+- [Benchmark Report (Microbenchmarks + Live Mainnet + Localnet QUIC)](docs/stories/01a271dc5f8b7a05-benchmark-report.md)
 - [Solana Light Client Landscape Audit (Dec 2026)](docs/01a27139aa9a7f86-solana-light-client-landscape.md)
 - [Brand Identity Guidelines](docs/01a271c49e8a7012-brand-identity.md) (`assets/brand/` vector pack, tokens, 3x3 board, and `1280x640` social card)
 - [Architecture Decision Log](docs/decisions.md)
