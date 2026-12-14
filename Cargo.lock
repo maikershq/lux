@@ -1065,6 +1065,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bs58",
+ "bytes",
  "dashmap",
  "futures-util",
  "lux-wire",
@@ -1083,6 +1084,7 @@ name = "lux-tpu"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "dashmap",
  "lux-p2p",
  "lux-read",

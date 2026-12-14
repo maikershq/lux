@@ -372,39 +372,29 @@ impl ReadEngine {
         self.router.call(method, params).await
     }
 
+    pub fn current_slot_cached(&self) -> u64 {
+        self.current_slot.load(Ordering::Relaxed)
+    }
+
+    pub fn subscribe_signature(
+        &self,
+        sig: Signature,
+        commitment: Commitment,
+    ) -> Option<tokio::sync::oneshot::Receiver<Result<u64, String>>> {
+        self.ws
+            .read()
+            .expect("ws lock")
+            .as_ref()
+            .map(|ws| ws.subscribe_signature(sig, commitment))
+    }
+
     pub fn endpoints(&self) -> Vec<EndpointSnapshot> {
         self.router.endpoint_snapshots()
     }
 
     pub fn metrics(&self) -> ReadMetricsSnapshot {
-        let hits = self.metrics.cache_hits.load(Ordering::Relaxed);
-        let misses = self.metrics.cache_misses.load(Ordering::Relaxed);
-        let total = hits + misses;
-        let coal_reqs = self.metrics.coalesced_requests.load(Ordering::Relaxed);
-        let coal_batches = self.metrics.coalesced_batches.load(Ordering::Relaxed);
-        ReadMetricsSnapshot {
-            cache_hits: hits,
-            cache_misses: misses,
-            cache_entries: self.cache.len(),
-            hit_rate: if total == 0 {
-                0.0
-            } else {
-                hits as f64 / total as f64
-            },
-            coalesced_requests: coal_reqs,
-            coalesced_batches: coal_batches,
-            avg_batch_size: if coal_batches == 0 {
-                0.0
-            } else {
-                coal_reqs as f64 / coal_batches as f64
-            },
-            ws_slot_updates: self.metrics.ws_slot_updates.load(Ordering::Relaxed),
-            ws_account_updates: self.metrics.ws_account_updates.load(Ordering::Relaxed),
-            hedged_wins: self.metrics.hedged_wins.load(Ordering::Relaxed),
-            rpc_calls: self.metrics.rpc_calls.load(Ordering::Relaxed),
-            rpc_errors: self.metrics.rpc_errors.load(Ordering::Relaxed),
-            current_slot: self.current_slot.load(Ordering::Relaxed),
-        }
+        self.metrics
+            .snapshot(self.cache.len(), self.current_slot.load(Ordering::Relaxed))
     }
 
     pub fn shutdown(&self) {

@@ -122,6 +122,7 @@ impl LuxClient {
 
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(15));
+            let mut prewarm_tick = tokio::time::interval(Duration::from_millis(1200));
             let mut cycle = 0u32;
             loop {
                 tokio::select! {
@@ -129,6 +130,9 @@ impl LuxClient {
                         if *shutdown_rx.borrow() {
                             break;
                         }
+                    }
+                    _ = prewarm_tick.tick() => {
+                        bg_writer.prewarm_upcoming();
                     }
                     _ = tick.tick() => {
                         cycle = cycle.wrapping_add(1);

@@ -6,16 +6,54 @@ use crate::{
     types::{Hash, Keypair, PACKET_DATA_SIZE, Pubkey, SYSTEM_PROGRAM_ID, Signature},
 };
 
-/// Maximum serialized size of a `SIMD-0296` / `SIMD-0385` Transaction V1 (`0x81`).
-pub const MAX_TX_SIZE_V1: usize = 4_096;
+/// Maximum serialized size of a `SIMD-0296` / `SIMD-0385` / `SIMD-0742` Transaction V1 (`0x81`).
+pub const MAX_TX_SIZE_V1: usize = 8_192;
 
-/// Returns the protocol max wire byte size for `raw_tx_bytes` (`4096` for v1 `0x81`, `1232` for legacy/v0).
+/// Returns the protocol max wire byte size for `raw_tx_bytes` (`8192` for v1 `0x81`, `1232` for legacy/v0).
 pub fn max_tx_wire_size(raw_tx_bytes: &[u8]) -> usize {
     if raw_tx_bytes.first() == Some(&0x81) {
         MAX_TX_SIZE_V1
     } else {
         PACKET_DATA_SIZE
     }
+}
+
+/// Zero-allocation extraction of the primary fee-payer signature from a Legacy, v0, or `SIMD-0385` v1 tx.
+pub fn extract_first_signature(bytes: &[u8]) -> WireResult<Signature> {
+    let mut r = WireReader::new(bytes);
+    let first = r.read_u8()?;
+    if first == 0x81 {
+        let num_sigs = usize::from(r.read_u8()?);
+        if num_sigs == 0 {
+            return Err(crate::WireError::InvalidSignature);
+        }
+        let _ro_signed = r.read_u8()?;
+        let _ro_unsigned = r.read_u8()?;
+        let config_mask = r.read_u32()?;
+        let _blockhash = r.read_bytes(32)?;
+        let num_ixs = usize::from(r.read_u8()?);
+        let num_keys = usize::from(r.read_u8()?);
+        let _ = r.read_bytes(num_keys * 32)?;
+        let _ = r.read_bytes((config_mask.count_ones() as usize) * 4)?;
+        let mut payload_len = 0usize;
+        for _ in 0..num_ixs {
+            let _prog = r.read_u8()?;
+            let acc_len = usize::from(r.read_u8()?);
+            let data_len = usize::from(r.read_u16()?);
+            payload_len = payload_len.saturating_add(acc_len).saturating_add(data_len);
+        }
+        let _ = r.read_bytes(payload_len)?;
+        let sig = r.read_signature()?;
+        let _ = r.read_bytes((num_sigs - 1) * 64)?;
+        return Ok(sig);
+    }
+    if first & 0x80 != 0 {
+        return Err(crate::WireError::InvalidDiscriminant(u32::from(first)));
+    }
+    if first == 0 {
+        return Err(crate::WireError::InvalidSignature);
+    }
+    r.read_signature()
 }
 
 /// Native resource/fee header options for `SIMD-0385` Transaction V1 (`TransactionConfigMask`).

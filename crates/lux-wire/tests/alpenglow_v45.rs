@@ -9,7 +9,10 @@ use lux_wire::{
         vote_payload_notar,
     },
     codec::WireWriter,
-    tx::{TxV1Config, build_v1_system_transfer, decode_versioned_tx, max_tx_wire_size},
+    tx::{
+        MAX_TX_SIZE_V1, TxV1Config, build_system_transfer, build_v1_system_transfer,
+        decode_versioned_tx, extract_first_signature, max_tx_wire_size,
+    },
     types::{Hash, Keypair},
 };
 
@@ -30,13 +33,26 @@ fn build_v1_system_transfer_roundtrip_and_signature_verify() {
         },
     );
     assert_eq!(built[0], 0x81);
-    assert_eq!(max_tx_wire_size(&built), 4_096);
+    assert_eq!(MAX_TX_SIZE_V1, 8_192);
+    assert_eq!(max_tx_wire_size(&built), 8_192);
     let dec = decode_versioned_tx(&built).unwrap();
     assert_eq!(dec.version, Some(1));
     assert_eq!(dec.static_account_keys[0], payer.pubkey());
     assert_eq!(dec.static_account_keys[1], recv);
     assert_eq!(dec.recent_blockhash, bh);
     assert!(dec.signatures[0].verify(&payer.pubkey(), &built[..built.len() - 64]));
+    assert_eq!(extract_first_signature(&built).unwrap(), dec.signatures[0]);
+
+    let legacy = build_system_transfer(&payer, &recv, 1_000, bh);
+    assert_eq!(max_tx_wire_size(&legacy), 1_232);
+    let legacy_dec = decode_versioned_tx(&legacy).unwrap();
+    assert_eq!(
+        extract_first_signature(&legacy).unwrap(),
+        legacy_dec.signatures[0]
+    );
+    assert!(extract_first_signature(&[]).is_err());
+    assert!(extract_first_signature(&[0x00]).is_err());
+    assert!(extract_first_signature(&[0x82, 0x01]).is_err());
 }
 
 #[test]

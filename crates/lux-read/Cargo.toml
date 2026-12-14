@@ -8,6 +8,7 @@ description = "Read-optimized Solana data plane: micro-batch coalescing, base64+
 [dependencies]
 base64.workspace = true
 bs58.workspace = true
+bytes.workspace = true
 dashmap.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true

@@ -6,10 +6,11 @@ use std::{
 };
 
 use base64::Engine as _;
+use bytes::Bytes;
 use lux_p2p::table::ClusterTable;
 use lux_read::{Commitment, engine::ReadEngine};
 use lux_wire::{
-    tx::{decode_versioned_tx, max_tx_wire_size},
+    tx::{extract_first_signature, max_tx_wire_size},
     types::{Keypair, Signature},
 };
 use serde::Serialize;
@@ -65,6 +66,9 @@ pub struct SendReport {
     pub quic_failed: Vec<SocketAddr>,
     pub used_rpc_fallback: bool,
     pub confirmed: bool,
+    pub confirmed_via_ws: bool,
+    pub handshake_ms: u64,
+    pub write_ms: u64,
     pub elapsed_ms: u64,
 }
 
@@ -104,16 +108,29 @@ impl LeaderWriter {
             .schedule
             .refresh_from_rpc(&self.read, &self.table)
             .await?;
-        let addrs = self.collect_target_addrs(slot);
+        let addrs = self.collect_target_addrs(slot, self.config.fanout_leaders + 4);
         self.pool.prewarm(&addrs);
         Ok(slot)
     }
 
+    /// Pre-warms QUIC connections for current + upcoming leaders using the local slot clock (0 HTTP RTT).
+    pub fn prewarm_upcoming(&self) {
+        let ws_slot = self.read.current_slot_cached();
+        if ws_slot > 0 {
+            self.schedule.observe_slot(ws_slot);
+        }
+        let slot = self.schedule.estimated_slot().or_else(|| {
+            let s = self.table.latest_observed_slot();
+            (s > 0).then_some(s)
+        });
+        if let Some(slot) = slot {
+            let addrs = self.collect_target_addrs(slot, self.config.fanout_leaders + 4);
+            self.pool.prewarm(&addrs);
+        }
+    }
+
     pub async fn upcoming_leaders(&self, fanout: usize) -> TpuResult<(u64, Vec<LeaderTarget>)> {
-        let slot = match self.read.get_slot(Commitment::Processed).await {
-            Ok(s) => s,
-            Err(_) => self.table.latest_observed_slot(),
-        };
+        let slot = self.resolve_slot_prefer_local().await;
         if self.schedule.current_epoch().is_none() {
             let _ = self
                 .schedule
@@ -124,10 +141,25 @@ impl LeaderWriter {
         Ok((slot, targets))
     }
 
-    fn collect_target_addrs(&self, slot: u64) -> Vec<SocketAddr> {
-        let targets = self
-            .schedule
-            .resolve_targets(slot, self.config.fanout_leaders, &self.table);
+    async fn resolve_slot_prefer_local(&self) -> u64 {
+        let ws_slot = self.read.current_slot_cached();
+        if ws_slot > 0 {
+            self.schedule.observe_slot(ws_slot);
+        }
+        if let Some(est) = self.schedule.estimated_slot() {
+            return est;
+        }
+        match self.read.get_slot(Commitment::Processed).await {
+            Ok(s) => {
+                self.schedule.observe_slot(s);
+                s
+            }
+            Err(_) => self.table.latest_observed_slot(),
+        }
+    }
+
+    fn collect_target_addrs(&self, slot: u64, fanout: usize) -> Vec<SocketAddr> {
+        let targets = self.schedule.resolve_targets(slot, fanout, &self.table);
         let mut addrs = Vec::new();
         for t in targets {
             if let Some(a) = t.tpu_quic
@@ -165,38 +197,37 @@ impl LeaderWriter {
         if raw_tx_bytes.len() > max_tx_wire_size(raw_tx_bytes) {
             return Err(TpuError::TxTooLarge(raw_tx_bytes.len()));
         }
-        let parsed = decode_versioned_tx(raw_tx_bytes)?;
-        let signature = *parsed
-            .signatures
-            .first()
-            .ok_or(lux_wire::WireError::InvalidSignature)?;
+        let signature = extract_first_signature(raw_tx_bytes)?;
 
         let start = Instant::now();
         if self.schedule.current_epoch().is_none() || self.table.is_empty() {
             let _ = self.refresh_schedule().await;
         }
-        let slot = self
-            .read
-            .get_slot(Commitment::Processed)
-            .await
-            .unwrap_or_else(|_| self.table.latest_observed_slot());
-        let addrs = self.collect_target_addrs(slot);
+        let slot = self.resolve_slot_prefer_local().await;
+        let addrs = self.collect_target_addrs(slot, self.config.fanout_leaders);
 
         let mut quic_delivered = Vec::new();
         let mut quic_failed = Vec::new();
+        let mut min_handshake_ms = u64::MAX;
+        let mut min_write_ms = u64::MAX;
 
+        let payload = Bytes::copy_from_slice(raw_tx_bytes);
         let mut tasks = Vec::with_capacity(addrs.len());
         for addr in addrs {
             let pool = self.pool.clone();
-            let payload = raw_tx_bytes.to_vec();
+            let tx_bytes = payload.clone();
             tasks.push(tokio::spawn(async move {
-                (addr, pool.send_raw_tx(addr, &payload).await)
+                (addr, pool.send_raw_tx_bytes(addr, tx_bytes).await)
             }));
         }
         for handle in tasks {
             if let Ok((addr, res)) = handle.await {
                 match res {
-                    Ok(()) => quic_delivered.push(addr),
+                    Ok(stats) => {
+                        quic_delivered.push(addr);
+                        min_handshake_ms = min_handshake_ms.min(stats.handshake_ms);
+                        min_write_ms = min_write_ms.min(stats.write_ms);
+                    }
                     Err(err) => {
                         debug!(%addr, %err, "tpu quic leader send failed");
                         quic_failed.push(addr);
@@ -226,11 +257,23 @@ impl LeaderWriter {
             quic_failed,
             used_rpc_fallback,
             confirmed: false,
+            confirmed_via_ws: false,
+            handshake_ms: if min_handshake_ms == u64::MAX {
+                0
+            } else {
+                min_handshake_ms
+            },
+            write_ms: if min_write_ms == u64::MAX {
+                0
+            } else {
+                min_write_ms
+            },
             elapsed_ms: start.elapsed().as_millis() as u64,
         })
     }
 
-    /// Sends directly to current leaders and re-sends on leader rotation until confirmed or timed out.
+    /// Sends directly to current leaders, racing WS `signatureSubscribe` against fast HTTP polling
+    /// and leader-rotation re-sends until confirmed or timed out.
     pub async fn send_and_confirm(
         &self,
         raw_tx_bytes: &[u8],
@@ -238,9 +281,11 @@ impl LeaderWriter {
     ) -> TpuResult<SendReport> {
         let start = Instant::now();
         let deadline = start + timeout;
+        let sig = extract_first_signature(raw_tx_bytes)?;
+        let mut ws_rx = self.read.subscribe_signature(sig, Commitment::Confirmed);
+
         let mut last_report = self.send_transaction(raw_tx_bytes).await?;
         let mut last_send = Instant::now();
-        let sig = last_report.signature;
 
         while Instant::now() < deadline {
             if let Ok(statuses) = self.read.get_signature_statuses(&[sig]).await
@@ -259,7 +304,37 @@ impl LeaderWriter {
                     return Ok(last_report);
                 }
             }
-            tokio::time::sleep(self.config.confirm_poll_interval).await;
+
+            let wait = self
+                .config
+                .confirm_poll_interval
+                .min(deadline.saturating_duration_since(Instant::now()));
+            if let Some(rx) = ws_rx.as_mut() {
+                tokio::select! {
+                    res = rx => {
+                        ws_rx = None;
+                        match res {
+                            Ok(Ok(slot)) => {
+                                if slot > 0 {
+                                    self.schedule.observe_slot(slot);
+                                }
+                                last_report.confirmed = true;
+                                last_report.confirmed_via_ws = true;
+                                last_report.elapsed_ms = start.elapsed().as_millis() as u64;
+                                return Ok(last_report);
+                            }
+                            Ok(Err(err)) => {
+                                return Err(TpuError::Quic(format!("tx failed on-chain: {err}")));
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    _ = tokio::time::sleep(wait) => {}
+                }
+            } else {
+                tokio::time::sleep(wait).await;
+            }
+
             if last_send.elapsed() >= self.config.retry_interval {
                 if let Ok(rep) = self.send_transaction(raw_tx_bytes).await {
                     if !rep.quic_delivered.is_empty() {
