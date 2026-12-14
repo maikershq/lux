@@ -1031,10 +1031,13 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "blst",
  "bs58",
  "clap",
  "lux-client",
+ "lux-read",
  "lux-wire",
+ "reed-solomon-erasure",
  "reqwest",
  "serde",
  "serde_json",
