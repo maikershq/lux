@@ -8,7 +8,7 @@
 
 **Light as light.** *Solana without the weight.*
 
-![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange) ![Binary 7.03 MiB](https://img.shields.io/badge/release%20binary-7.03%20MiB-blue) ![License MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-lightgrey) ![Status Mainnet Validated](https://img.shields.io/badge/status-mainnet%20validated-brightgreen)
+[![CI](https://github.com/maikershq/lux/actions/workflows/ci.yml/badge.svg)](https://github.com/maikershq/lux/actions/workflows/ci.yml) ![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange) ![Binary 7.03 MiB](https://img.shields.io/badge/release%20binary-7.03%20MiB-blue) ![License MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-lightgrey) ![Status Mainnet Validated](https://img.shields.io/badge/status-mainnet%20validated-brightgreen)
 
 A **7.03 MiB** pure-Rust Solana hybrid light client and drop-in JSON-RPC sidecar: native UDP Gossip, Alpenglow BLS12-381 shred verification, SIEVE-cached/hedged reads with zero-provider `--p2p-pool`, and pre-warmed direct leader mTLS QUIC writes.
 

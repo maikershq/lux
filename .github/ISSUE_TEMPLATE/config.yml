@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation & Specs
+    url: https://github.com/maikershq/lux/blob/main/docs/index.md
+    about: Architecture specs, benchmarks, and hardware comparison
+  - name: Security Advisories
+    url: https://github.com/maikershq/lux/security/advisories/new
+    about: Privately report cryptographic, P2P, SSRF, or quorum vulnerabilities
