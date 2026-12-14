@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 112" width="220" height="112" role="img" aria-labelledby="lux-wordmark-mono-t lux-wordmark-mono-d">
+  <title id="lux-wordmark-mono-t">Lux Wordmark Monochrome</title>
+  <desc id="lux-wordmark-mono-d">Custom geometric lowercase lux wordmark inheriting currentColor.</desc>
+  <g fill="currentColor">
+    <path data-letter="l" d="M 4 8 H 23 V 104 H 4 Z"/>
+    <path data-letter="u" d="M 44 33 H 63 V 72 C 63 84, 70 90, 81 90 C 92 90, 99 83, 99 70 V 33 H 118 V 104 H 100 V 93 C 94 101, 85 106, 73 106 C 55 106, 44 94, 44 74 Z"/>
+    <path data-letter="x" d="M 136 33 H 158 L 175 58 L 192 33 H 214 L 186 68 L 216 104 H 194 L 175 78 L 156 104 H 134 L 164 68 Z"/>
+  </g>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="lux-small-t lux-small-d">
+  <title id="lux-small-t">Lux Favicon Mark</title>
+  <desc id="lux-small-d">Small-size Folded Ribbon L on an Obsidian tile with widened negative-space fold gaps for 16px to 64px clarity.</desc>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="#090A0C" stroke="#232833" stroke-width="1.5"/>
+  <g transform="translate(8 8) scale(0.1875)">
+    <path fill="#F6F7F9" d="M 96 28 C 124 39, 132 63, 119 94 C 106 126, 88 158, 86 173 C 64 179, 38 171, 42 147 C 46 122, 76 72, 96 28 Z"/>
+    <path fill="#F6F7F9" d="M 44 185 C 66 197, 88 195, 114 179 C 140 163, 162 149, 184 163 C 196 171, 204 180, 209 190 C 192 182, 176 186, 154 198 C 130 212, 108 226, 84 226 C 64 226, 54 206, 44 185 Z"/>
+    <path fill="#E8B95A" d="M 130 228 C 150 216, 172 203, 190 201 C 207 199, 218 209, 216 220 C 214 226, 210 228, 203 228 H 130 Z"/>
+  </g>
+</svg>

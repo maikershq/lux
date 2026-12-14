@@ -1,0 +1,135 @@
+{
+  "brand": "lux",
+  "tagline": "Light as light.",
+  "concept": "Folded Ribbon L \u2014 a single continuous weightless silk-light ribbon folding into an abstract L with a warm Alpenglow Gold under-facet and clean negative-space fold channels.",
+  "brand_color": "#090A0C",
+  "motion_note": "lux-animated.svg unfolds smoothly over 1.3s using CSS transforms and opacity only, resting on the static mark, with full prefers-reduced-motion fallback.",
+  "palette": [
+    {
+      "name": "Obsidian",
+      "hex": "#090A0C"
+    },
+    {
+      "name": "Surface",
+      "hex": "#12151B"
+    },
+    {
+      "name": "Border",
+      "hex": "#232833"
+    },
+    {
+      "name": "Photon White",
+      "hex": "#F6F7F9"
+    },
+    {
+      "name": "Alpenglow Gold",
+      "hex": "#E8B95A"
+    },
+    {
+      "name": "Warm Gold (Light)",
+      "hex": "#D49A2A"
+    },
+    {
+      "name": "Optical Paper",
+      "hex": "#F5F3EE"
+    }
+  ],
+  "assets": [
+    {
+      "file": "lux-primary.svg",
+      "role": "primary",
+      "label": "Primary (Light)",
+      "background": "#F5F3EE",
+      "color": "#090A0C",
+      "note": "Obsidian ink + Warm Gold on Optical Paper or white surfaces."
+    },
+    {
+      "file": "lux-inverse.svg",
+      "role": "inverse",
+      "label": "Inverse (Dark Flagship)",
+      "background": "#090A0C",
+      "color": "#F6F7F9",
+      "note": "Flagship Dark Optical Lab mark: Photon White + Alpenglow Gold on Obsidian."
+    },
+    {
+      "file": "lux-mono.svg",
+      "role": "mono",
+      "label": "Monochrome",
+      "background": "#F5F3EE",
+      "color": "#090A0C",
+      "note": "Single-color currentColor mark; fold channels preserve shape without color."
+    },
+    {
+      "file": "lux-small.svg",
+      "role": "small",
+      "label": "Small / Favicon",
+      "background": "#12151B",
+      "color": "#F6F7F9",
+      "note": "Optically widened fold channels inside a 64px Obsidian tile for 16px-64px legibility."
+    },
+    {
+      "file": "lux-animated.svg",
+      "role": "animated",
+      "label": "Animated Reveal",
+      "background": "#090A0C",
+      "color": "#F6F7F9",
+      "note": "1.3s CSS light-unfold reveal resting on the static mark; respects prefers-reduced-motion."
+    },
+    {
+      "file": "lux-avatar.svg",
+      "role": "variant",
+      "label": "Avatar / App Icon",
+      "background": "#12151B",
+      "color": "#F6F7F9",
+      "note": "512x512 Obsidian rounded tile for GitHub orgs, social avatars, and launchers."
+    },
+    {
+      "file": "lux-lockup.svg",
+      "role": "variant",
+      "label": "Lockup (Dark)",
+      "background": "#090A0C",
+      "color": "#F6F7F9",
+      "note": "Horizontal Folded Ribbon L + custom drawn lux wordmark for dark UI and README dark mode."
+    },
+    {
+      "file": "lux-lockup-on-light.svg",
+      "role": "variant",
+      "label": "Lockup (Light)",
+      "background": "#F5F3EE",
+      "color": "#090A0C",
+      "note": "Horizontal lockup for light documentation, print, and README light mode."
+    },
+    {
+      "file": "lux-lockup-stacked.svg",
+      "role": "variant",
+      "label": "Lockup (Stacked)",
+      "background": "#090A0C",
+      "color": "#F6F7F9",
+      "note": "Vertical hero lockup for square covers, splash views, and social graphics."
+    },
+    {
+      "file": "lux-wordmark.svg",
+      "role": "variant",
+      "label": "Wordmark (Dark)",
+      "background": "#090A0C",
+      "color": "#F6F7F9",
+      "note": "Standalone custom vector lux lettering in Photon White (zero webfont dependency)."
+    },
+    {
+      "file": "lux-wordmark-on-light.svg",
+      "role": "variant",
+      "label": "Wordmark (Light)",
+      "background": "#F5F3EE",
+      "color": "#090A0C",
+      "note": "Standalone custom vector lux lettering in Obsidian ink."
+    },
+    {
+      "file": "lux-wordmark-mono.svg",
+      "role": "variant",
+      "label": "Wordmark (Mono)",
+      "background": "#090A0C",
+      "color": "#F6F7F9",
+      "note": "Single-color custom vector lux lettering inheriting currentColor."
+    }
+  ]
+}

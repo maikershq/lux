@@ -1,4 +1,12 @@
-# lux
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo/lux-lockup.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/logo/lux-lockup-on-light.svg">
+    <img alt="lux" src="assets/brand/logo/lux-lockup-on-light.svg" height="54">
+  </picture>
+</p>
+
+**Light as light.** *Solana without the weight.*
 
 ![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange) ![Binary 6.52 MiB](https://img.shields.io/badge/release%20binary-6.52%20MiB-blue) ![License MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-lightgrey) ![Status Validated](https://img.shields.io/badge/status-mainnet%20validated-brightgreen)
 
@@ -173,4 +181,5 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - [Agave v4.5 TxV1 and Live Alpenglow BLS12-381 Finality Validation Story](docs/stories/01a271852bc17915-agave-v45-txv1-and-alpenglow-bls-verification.md)
 - [Production Sidecar Rollout: Local `jsonParsed`, `429` Passthrough, and 7.97 MB Container](docs/stories/01a2719b8d2f74a3-production-sidecar-jsonparsed-and-429.md)
 - [Solana Light Client Landscape Audit (Dec 2026)](docs/01a27139aa9a7f86-solana-light-client-landscape.md)
+- [Brand Identity Guidelines](docs/01a271c49e8a7012-brand-identity.md) (`assets/brand/` vector pack, tokens, 3x3 board, and `1280x640` social card)
 - [Architecture Decision Log](docs/decisions.md)

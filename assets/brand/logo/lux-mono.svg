@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="lux-mono-t lux-mono-d">
+  <title id="lux-mono-t">Lux Monochrome Mark</title>
+  <desc id="lux-mono-d">Single-color Folded Ribbon L mark inheriting currentColor with clean negative-space fold gaps.</desc>
+  <g>
+    <path fill="currentColor" d="M 96 30 C 123 41, 131 65, 117 96 C 104 128, 86 162, 85 179 C 64 185, 40 178, 43 153 C 47 128, 76 74, 96 30 Z"/>
+    <path fill="currentColor" d="M 45 184 C 66 196, 86 194, 112 178 C 138 162, 160 148, 182 162 C 194 170, 202 180, 208 191 C 192 183, 178 186, 156 198 C 132 212, 110 226, 86 226 C 66 226, 56 206, 45 184 Z"/>
+    <path fill="currentColor" d="M 126 226 C 148 214, 170 200, 189 198 C 206 196, 217 206, 215 218 C 213 224, 209 226, 202 226 H 126 Z"/>
+  </g>
+</svg>

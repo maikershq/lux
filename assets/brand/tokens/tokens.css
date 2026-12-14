@@ -1,0 +1,31 @@
+/* Lux Brand Identity Tokens — Dark Optical Lab ("Light as light.") */
+:root {
+  --lux-obsidian: #090A0C;
+  --lux-surface: #12151B;
+  --lux-border: #232833;
+  --lux-photon: #F6F7F9;
+  --lux-muted: #98A0AE;
+  --lux-gold: #E8B95A;
+  --lux-gold-on-light: #D49A2A;
+  --lux-paper: #F5F3EE;
+  --lux-paper-border: #DCD7CC;
+
+  /* Default dark-first semantic tokens */
+  --lux-bg: var(--lux-obsidian);
+  --lux-fg: var(--lux-photon);
+  --lux-accent: var(--lux-gold);
+
+  --lux-font-sans: Inter, "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --lux-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --lux-radius-card: 12px;
+  --lux-radius-tile: 22%;
+}
+
+[data-theme="light"] {
+  --lux-bg: var(--lux-paper);
+  --lux-surface: #FFFFFF;
+  --lux-border: var(--lux-paper-border);
+  --lux-fg: var(--lux-obsidian);
+  --lux-muted: #5C6370;
+  --lux-accent: var(--lux-gold-on-light);
+}
