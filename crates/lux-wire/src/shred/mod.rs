@@ -4,7 +4,10 @@ mod fec;
 
 pub use fec::{FecSetAssembler, build_test_fec_set};
 
-use crate::{WireError, WireResult, types::Signature};
+use crate::{
+    WireError, WireResult,
+    types::{Hash, Signature},
+};
 
 pub const SIZE_OF_SIGNATURE: usize = 64;
 pub const SIZE_OF_COMMON_HEADER: usize = 19;
@@ -165,6 +168,7 @@ pub struct DataShred {
     pub flags: u8,
     pub payload: Vec<u8>,
     pub raw_erasure_shard: Vec<u8>,
+    pub chained_merkle_root: Option<Hash>,
 }
 
 impl DataShred {
@@ -190,6 +194,7 @@ pub struct CodeShred {
     pub num_code_shreds: u16,
     pub position: u16,
     pub raw_erasure_shard: Vec<u8>,
+    pub chained_merkle_root: Option<Hash>,
 }
 
 /// Parsed Merkle shred (Data or Code).
@@ -219,6 +224,16 @@ impl ParsedShred {
         let version = u16::from_le_bytes(shred[77..79].try_into().expect("2 bytes"));
         let fec_set_index = u32::from_le_bytes(shred[79..83].try_into().expect("4 bytes"));
         let end_of_body = variant.end_of_body();
+        let chained = matches!(
+            variant,
+            ShredVariant::MerkleData { chained: true, .. }
+                | ShredVariant::MerkleCode { chained: true, .. }
+        );
+        let chained_merkle_root = if chained && end_of_body + 32 <= shred.len() {
+            Some(Hash::from_slice(&shred[end_of_body..end_of_body + 32])?)
+        } else {
+            None
+        };
 
         match variant {
             ShredVariant::MerkleData { .. } => {
@@ -243,6 +258,7 @@ impl ParsedShred {
                     flags,
                     payload: shred[SIZE_OF_DATA_HEADERS..size].to_vec(),
                     raw_erasure_shard: shred[SIZE_OF_SIGNATURE..end_of_body].to_vec(),
+                    chained_merkle_root,
                 }))
             }
             ShredVariant::MerkleCode { .. } => {
@@ -267,6 +283,7 @@ impl ParsedShred {
                     num_code_shreds,
                     position,
                     raw_erasure_shard: shred[SIZE_OF_CODE_HEADERS..end_of_body].to_vec(),
+                    chained_merkle_root,
                 }))
             }
         }

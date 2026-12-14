@@ -267,6 +267,25 @@ impl fmt::Debug for Keypair {
     }
 }
 
+/// Batch-verifies multiple Ed25519 signatures using `ed25519-dalek`'s multi-scalar batch check.
+pub fn verify_ed25519_batch(items: &[(&Pubkey, &[u8], &Signature)]) -> bool {
+    if items.is_empty() {
+        return true;
+    }
+    let mut messages = Vec::with_capacity(items.len());
+    let mut signatures = Vec::with_capacity(items.len());
+    let mut keys = Vec::with_capacity(items.len());
+    for &(pk, msg, sig) in items {
+        let Ok(vk) = VerifyingKey::from_bytes(&pk.0) else {
+            return false;
+        };
+        messages.push(msg);
+        signatures.push(ed25519_dalek::Signature::from_bytes(&sig.0));
+        keys.push(vk);
+    }
+    ed25519_dalek::verify_batch(&messages, &signatures, &keys).is_ok()
+}
+
 /// Computes SHA-256 of a single byte slice.
 pub fn sha256(data: &[u8]) -> Hash {
     let mut hasher = Sha256::new();

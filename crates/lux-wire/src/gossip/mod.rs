@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     WireError, WireResult,
     codec::{WireReader, WireWriter},
-    types::{Hash, Keypair, Pubkey, Signature, sha256v},
+    types::{Hash, Keypair, Pubkey, Signature, sha256v, verify_ed25519_batch},
 };
 
 const PING_PONG_HASH_PREFIX: &[u8] = b"SOLANA_PING_PONG";
@@ -114,6 +114,27 @@ impl CrdsValue {
 
     pub fn verify(&self) -> bool {
         self.signature.verify(&self.data.pubkey(), &self.raw_data)
+    }
+
+    /// Batch-verifies multiple CRDS signatures using Ed25519 multi-scalar verification,
+    /// falling back to per-entry verification only when a batch contains an invalid item.
+    pub fn verify_batch(values: &[Self]) -> Vec<bool> {
+        match values.len() {
+            0 => return Vec::new(),
+            1 => return vec![values[0].verify()],
+            _ => {}
+        }
+        let pubkeys: Vec<Pubkey> = values.iter().map(|v| v.data.pubkey()).collect();
+        let items: Vec<(&Pubkey, &[u8], &Signature)> = values
+            .iter()
+            .zip(&pubkeys)
+            .map(|(v, pk)| (pk, v.raw_data.as_slice(), &v.signature))
+            .collect();
+        if verify_ed25519_batch(&items) {
+            vec![true; values.len()]
+        } else {
+            values.iter().map(Self::verify).collect()
+        }
     }
 
     pub fn write_to(&self, w: &mut WireWriter) {

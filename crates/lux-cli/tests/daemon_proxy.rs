@@ -125,6 +125,29 @@ async fn daemon_serves_cached_json_rpc_and_rest_endpoints() {
     }
     assert_eq!(upstream_acc_calls.load(Ordering::SeqCst), 1);
 
+    // 1b. Client requests encoding="base64+zstd" -> served from cache with 0 upstream calls!
+    let zstd_resp: Value = http
+        .post(format!("http://{addr}/"))
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "getAccountInfo",
+            "params": [pk.to_string(), { "encoding": "base64+zstd" }]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(zstd_resp["result"]["value"]["data"][1], "base64+zstd");
+    let zstd_raw = base64::engine::general_purpose::STANDARD
+        .decode(zstd_resp["result"]["value"]["data"][0].as_str().unwrap())
+        .unwrap();
+    let plain = zstd::bulk::decompress(&zstd_raw, 1024).unwrap();
+    assert_eq!(plain, b"daemon-cached-bytes");
+    assert_eq!(upstream_acc_calls.load(Ordering::SeqCst), 1);
+
     // 2. REST /v1/accounts/{pubkey} -> hits the exact same cache!
     let rest: Value = http
         .get(format!("http://{addr}/v1/accounts/{pk}"))

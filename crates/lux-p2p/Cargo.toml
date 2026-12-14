@@ -7,7 +7,9 @@ description = "Super-light Solana UDP Gossip spy and ServeRepair Merkle shred cl
 
 [dependencies]
 dashmap.workspace = true
+rand.workspace = true
 serde.workspace = true
+socket2.workspace = true
 lux-wire = { path = "../lux-wire" }
 thiserror.workspace = true
 tokio.workspace = true

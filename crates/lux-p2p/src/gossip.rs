@@ -20,7 +20,11 @@ use tokio::{
 };
 use tracing::{debug, trace};
 
-use crate::{P2pError, P2pResult, table::ClusterTable};
+use crate::{
+    P2pError, P2pResult,
+    table::ClusterTable,
+    udp::{DEFAULT_UDP_BUF_BYTES, bind_tuned_udp, recv_burst},
+};
 
 /// Configuration for the UDP Gossip spy.
 #[derive(Clone, Debug)]
@@ -58,7 +62,7 @@ pub struct GossipSpy {
 
 impl GossipSpy {
     pub async fn spawn(mut config: GossipConfig) -> P2pResult<Self> {
-        let socket = Arc::new(UdpSocket::bind(config.bind_addr).await?);
+        let socket = Arc::new(bind_tuned_udp(config.bind_addr, DEFAULT_UDP_BUF_BYTES)?);
         let local_addr = socket.local_addr()?;
         let mut advertised_ip = detect_advertised_ip(&config.entrypoints, local_addr.ip());
 
@@ -191,7 +195,7 @@ fn build_self_crds(keypair: &Keypair, gossip_addr: SocketAddr, shred_version: u1
         keypair.pubkey(),
         now_ms(),
         shred_version,
-        Version::new(3, 0, 15),
+        Version::new(4, 5, 0),
     );
     ci.set_socket(SocketKind::Gossip, gossip_addr);
     CrdsValue::new_signed(CrdsData::ContactInfo(ci), keypair)
@@ -205,7 +209,7 @@ async fn run_gossip_loop(
     table: ClusterTable,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
-    let mut buf = vec![0u8; 2048];
+    let mut bufs: Vec<Vec<u8>> = (0..32).map(|_| vec![0u8; 2048]).collect();
     let mut pull_tick = tokio::time::interval(config.pull_interval);
     let mut seed: u64 = 0;
     let bucket_count = 1u64 << config.mask_bits.min(16);
@@ -223,8 +227,8 @@ async fn run_gossip_loop(
                 let shred_ver = table.shred_version().unwrap_or(config.shred_version);
                 let caller = build_self_crds(&keypair, advertised_addr, shred_ver);
                 let mut targets = config.entrypoints.clone();
-                for peer in table.gossip_peers().into_iter().take(8) {
-                    if !targets.contains(&peer) && peer != advertised_addr {
+                for peer in table.sample_diverse_gossip_peers(8, advertised_addr) {
+                    if !targets.contains(&peer) {
                         targets.push(peer);
                     }
                 }
@@ -253,10 +257,12 @@ async fn run_gossip_loop(
                     debug!(pruned, "pruned stale gossip peers");
                 }
             }
-            recv = socket.recv_from(&mut buf) => {
-                let Ok((n, from)) = recv else { continue };
-                if handle_gossip_packet(&socket, &keypair, &table, config.verify_signatures, &buf[..n], from).await {
-                    authed_peers.insert(from);
+            recv = recv_burst(&socket, &mut bufs) => {
+                let Ok(burst) = recv else { continue };
+                for (idx, (n, from)) in burst.into_iter().enumerate() {
+                    if handle_gossip_packet(&socket, &keypair, &table, config.verify_signatures, &bufs[idx][..n], from).await {
+                        authed_peers.insert(from);
+                    }
                 }
             }
         }
@@ -287,8 +293,13 @@ async fn handle_gossip_packet(
             }
         }
         Protocol::PullResponse(_, values) | Protocol::PushMessage(_, values) => {
-            for val in values {
-                if verify_sigs && !val.verify() {
+            let valid = if verify_sigs {
+                CrdsValue::verify_batch(&values)
+            } else {
+                vec![true; values.len()]
+            };
+            for (val, is_ok) in values.into_iter().zip(valid) {
+                if !is_ok {
                     continue;
                 }
                 match val.data {

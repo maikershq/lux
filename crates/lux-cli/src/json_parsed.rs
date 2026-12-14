@@ -230,6 +230,12 @@ pub fn try_parse_local(acc: &AccountData) -> LocalParsed {
     if let Some(tok) = decode_spl_token_account(acc) {
         return LocalParsed::NeedsMintDecimals(tok);
     }
+    if let Some(nonce) = crate::json_parsed_ext::decode_system_nonce(acc) {
+        return LocalParsed::Decoded(wrap_account(acc, nonce));
+    }
+    if let Some(alt) = crate::json_parsed_ext::decode_address_lookup_table(acc) {
+        return LocalParsed::Decoded(wrap_account(acc, alt));
+    }
     if acc.data.is_empty() || acc.owner.to_string() == SYSTEM_PROGRAM_ID {
         let b64 = base64::engine::general_purpose::STANDARD.encode(&acc.data);
         return LocalParsed::Decoded(wrap_account(acc, json!([b64, "base64"])));

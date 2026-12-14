@@ -203,6 +203,8 @@ pub fn build_test_fec_set(
         pkt[87..89].copy_from_slice(&(pos as u16).to_le_bytes());
         pkt[SIZE_OF_CODE_HEADERS..SIZE_OF_CODE_HEADERS + code_shard.len()]
             .copy_from_slice(&code_shard);
+        let root_start = code_variant.end_of_body();
+        pkt[root_start..root_start + 32].copy_from_slice(Hash::new([0x42; 32]).as_bytes());
         all.push(pkt);
     }
     all
