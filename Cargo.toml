@@ -24,7 +24,7 @@ bs58 = "0.5"
 bytes = "1.10"
 clap = { version = "4.5", features = ["derive", "env"] }
 dashmap = "6.1"
-ed25519-dalek = { version = "2.1", features = ["rand_core", "batch"] }
+ed25519-dalek = { version = "3.0", features = ["rand_core", "batch"] }
 futures-util = "0.3"
 quinn = { version = "0.11", default-features = false, features = ["ring", "runtime-tokio", "rustls-ring"] }
 rand = "0.8"
