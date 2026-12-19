@@ -6,7 +6,7 @@ status: active
 
 # Documentation Index
 
-AI-agent browsing map for `lux`.
+Start with the [RPC proxy](../README.md#solana-rpc-proxy) or [DAS service](../README.md#lightweight-das-service) quick start. Use the specs below for behavior and limits.
 
 ## Specs
 

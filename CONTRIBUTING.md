@@ -4,7 +4,7 @@
 
 ## Local Workflow
 
-Requires Rust `1.88+`.
+The locked workspace requires Rust `1.89+`.
 
 ```bash
 cargo fmt --all -- --check
@@ -34,4 +34,5 @@ cargo run --release -p lux-cli --example bench_suite
 - `crates/lux-read` — Coalescing, SIEVE cache, WS invalidation, adaptive hedging, quorum.
 - `crates/lux-tpu` — Leader schedule, `SlotClock`, pre-warmed mTLS QUIC writes.
 - `crates/lux-client` — Unified `LuxClient` facade and `--p2p-pool` prober.
+- `crates/lux-das` — Read-only Core, Token Metadata and Bubblegum queries with proof verification.
 - `crates/lux-cli` — CLI binary, HTTP/JSON-RPC proxy daemon, local `jsonParsed` decoders.
