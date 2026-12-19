@@ -1,6 +1,11 @@
-//! A read-only, on-demand subset of DAS for uncompressed Metaplex Core accounts.
+//! A read-only, on-demand subset of DAS for Core, Token Metadata and Bubblegum.
+mod collection;
 mod core;
 mod index;
+mod legacy;
+mod metadata;
+mod mixed;
+mod proof;
 mod source;
 
 use std::{sync::Arc, time::Duration};
@@ -15,7 +20,7 @@ use lux_wire::types::Pubkey;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use crate::{core::Record, index::Index, source::Source};
+use crate::{index::Index, source::Source};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Filter {
@@ -25,6 +30,8 @@ struct Filter {
 
 #[derive(Debug)]
 enum Error {
+    Proof,
+    Witness,
     Invalid,
     Params,
     Method,
@@ -40,10 +47,12 @@ enum Error {
 impl Error {
     fn details(&self) -> (i64, &'static str) {
         match self {
+            Self::Proof => (-32006, "invalid or stale asset proof"),
+            Self::Witness => (-32007, "DAS witness endpoint required"),
             Self::Invalid => (-32600, "invalid JSON-RPC request"),
             Self::Params => (-32602, "invalid or unsupported parameters"),
-            Self::Method => (-32601, "method outside Core DAS coverage"),
-            Self::Unsupported => (-32004, "missing or unsupported Core account"),
+            Self::Method => (-32601, "method outside Lux DAS coverage"),
+            Self::Unsupported => (-32004, "missing or unsupported asset"),
             Self::Upstream => (-32001, "Solana RPC unavailable or query refused"),
             Self::Behind => (-32016, "RPC has not reached the discovery slot"),
             Self::Malformed => (-32002, "invalid or truncated RPC data"),
@@ -56,13 +65,19 @@ impl Error {
 
 struct Service {
     source: Source,
+    witness: Option<Source>,
     index: Index,
     permits: Semaphore,
 }
 
 pub fn router(rpc: &str) -> Result<Router, &'static str> {
+    router_with_witness(rpc, None)
+}
+
+pub fn router_with_witness(rpc: &str, witness: Option<&str>) -> Result<Router, &'static str> {
     let state = Arc::new(Service {
         source: Source::new(rpc)?,
+        witness: witness.map(Source::new).transpose()?,
         index: Index::default(),
         permits: Semaphore::new(4),
     });
@@ -75,7 +90,7 @@ pub fn router(rpc: &str) -> Result<Router, &'static str> {
 
 async fn health(State(s): State<Arc<Service>>) -> Json<Value> {
     Json(
-        json!({"status":"ok","scope":["MplCoreAsset","MplCoreCollection"],
+        json!({"status":"ok","scope":["MplCoreAsset","MplCoreCollection","TokenMetadata","BubblegumV1","BubblegumV2"],"witness":s.witness.is_some(),
         "cache":s.index.stats().await}),
     )
 }
@@ -122,6 +137,14 @@ fn key(v: &Value) -> Result<Pubkey, Error> {
         .ok_or(Error::Params)
 }
 
+fn pda(program: &str, seeds: &[&[u8]]) -> Result<Pubkey, Error> {
+    use solana_address::Address;
+    let program: Pubkey = program.parse().map_err(|_| Error::Malformed)?;
+    Address::try_find_program_address(seeds, &Address::new_from_array(program.0))
+        .map(|(x, _)| Pubkey(x.to_bytes()))
+        .ok_or(Error::Malformed)
+}
+
 impl Service {
     async fn dispatch(&self, req: &Value) -> Result<Value, Error> {
         if req["jsonrpc"] != "2.0" || !(req["id"].is_number() || req["id"].is_string()) {
@@ -142,45 +165,61 @@ impl Service {
             collection: None,
         };
         match method {
-            "getAsset" => {
+            "verifyAssetProof" => {
+                allow(&["asset", "proof"])?;
+                let id = key(&params["asset"]["id"])?;
+                let path = proof::Path::parse(id, &params["asset"], &params["proof"])?;
+                let slot = proof::anchor(&self.source, std::slice::from_ref(&path)).await?;
+                return Ok(json!({"verified":true,"scope":"leaf","id":id,"slot":slot,
+                    "root":path.root,"owner":path.asset["ownership"]["owner"]}));
+            }
+            "getAsset" | "getAssetProof" => {
                 allow(&["id"])?;
                 let id = key(&params["id"])?;
-                let record = self
-                    .source
-                    .hydrate(&[id], 0)
+                if method == "getAssetProof" {
+                    return self.proofs(&[id], false).await;
+                }
+                return self
+                    .resolve(&[id], None)
                     .await?
                     .pop()
-                    .flatten()
-                    .ok_or(Error::Unsupported)?;
-                return Ok(record.json());
+                    .filter(|v| !v.is_null())
+                    .ok_or(Error::Unsupported);
             }
-            "getAssetBatch" => {
+            "getAssetBatch" | "getAssetProofBatch" => {
                 allow(&["ids"])?;
+                let proofs = method == "getAssetProofBatch";
+                let max = if proofs { mixed::LIMIT } else { 100 };
                 let ids = params["ids"]
                     .as_array()
-                    .filter(|a| (1..=100).contains(&a.len()))
+                    .filter(|a| (1..=max).contains(&a.len()))
                     .ok_or(Error::Params)?;
                 let keys = ids.iter().map(key).collect::<Result<Vec<_>, _>>()?;
-                let rows = self.source.hydrate(&keys, 0).await?;
-                return Ok(Value::Array(
-                    rows.into_iter()
-                        .map(|r| r.map_or(Value::Null, Record::json))
-                        .collect(),
-                ));
+                if proofs {
+                    return self.proofs(&keys, true).await;
+                }
+                return Ok(Value::Array(self.resolve(&keys, None).await?));
             }
             "getAssetsByOwner" => {
-                allow(&["ownerAddress", "page", "limit"])?;
+                allow(&["ownerAddress", "page", "limit", "scope"])?;
                 filter.owner = Some(key(&params["ownerAddress"])?);
             }
             "getAssetsByGroup" => {
-                allow(&["groupKey", "groupValue", "page", "limit"])?;
+                allow(&["groupKey", "groupValue", "page", "limit", "scope"])?;
                 if params["groupKey"] != "collection" {
                     return Err(Error::Params);
                 }
                 filter.collection = Some(key(&params["groupValue"])?);
             }
             "searchAssets" => {
-                allow(&["grouping", "ownerAddress", "page", "limit"])?;
+                allow(&[
+                    "grouping",
+                    "compressed",
+                    "ownerAddress",
+                    "page",
+                    "limit",
+                    "scope",
+                ])?;
                 filter.owner = params.get("ownerAddress").map(key).transpose()?;
                 if let Some(pair) = params.get("grouping") {
                     if pair.as_array().is_none_or(|p| p.len() != 2) || pair[0] != "collection" {
@@ -203,6 +242,19 @@ impl Service {
                 .ok_or(Error::Params),
         };
         let page = number("page", 1, u32::MAX)?;
+        if params
+            .get("scope")
+            .is_some_and(|s| s != "all" && s != "core")
+            || params
+                .get("compressed")
+                .is_some_and(|v| !v.is_boolean() || params["scope"] == "core")
+        {
+            return Err(Error::Params);
+        }
+        if params["scope"] == "all" || params.get("compressed").is_some() {
+            let limit = number("limit", 10, mixed::LIMIT as u32)?;
+            return self.mixed_page(method, params, filter, page, limit).await;
+        }
         let limit = number("limit", 50, 100)?;
         self.index.page(&self.source, filter, page, limit).await
     }

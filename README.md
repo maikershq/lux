@@ -53,16 +53,17 @@ cargo build --release --bin lux
 
 `lux serve` exposes `POST /` (drop-in Solana JSON-RPC for `@solana/kit`, `web3.js`, `solana-cli`), `GET /health`, `GET /metrics`, `GET /v1/peers`, `GET /v1/leaders`, `GET /v1/accounts/{pubkey}`, and `POST /v1/send`. Key flags: `--p2p-pool`, `--quorum <N>`, `--rpc <URL>` (repeatable), `--ws <URL>`, `--no-gossip`, `--identity <KEYPAIR_JSON>`, `--fanout <N>`, `--rpc-fallback`.
 
-## Lightweight Core DAS service
+## Lightweight DAS service
 
-Run `lux-das` separately to read **uncompressed Metaplex Core** assets across collections. Supply a standard Solana RPC that accepts filtered `getProgramAccounts` and `getMultipleAccounts`. The RPC handles scans. The reader needs no local ledger or database.
+Run `lux-das` to read **Metaplex Core, Token Metadata and Bubblegum V1/V2** assets. Lux keeps no local ledger, proof history or database. It trusts finalized account reads from `LUX_DAS_RPC`. Set `LUX_DAS_WITNESS_RPC` to a DAS endpoint for compressed lookup, proof retrieval and mixed discovery. The two endpoints can be different. The example uses one public provider for both, so they share a trust and availability boundary.
 
 ```bash
 export LUX_DAS_RPC=https://api.mainnet-beta.solana.com
+export LUX_DAS_WITNESS_RPC="$LUX_DAS_RPC"  # optional
 cargo run --locked --release -p lux-das
 # Or build and run the standalone image
 docker build -f Dockerfile.das -t lux-das .
-docker run --rm -e LUX_DAS_RPC -p 127.0.0.1:8891:8891 lux-das
+docker run --rm -e LUX_DAS_RPC -e LUX_DAS_WITNESS_RPC -p 127.0.0.1:8891:8891 lux-das
 ```
 
 Use a trusted network. The read-only service has no authentication. Public RPCs can throttle or disable scans. Check `GET /health` for liveness, coverage and cached key bytes. Send JSON-RPC 2.0 requests with a string or numeric ID and named parameters to `POST /`.
@@ -74,15 +75,26 @@ curl -sS http://127.0.0.1:8891/ -H 'content-type: application/json' \
 
 | Method | Named parameters |
 | --- | --- |
-| `getAsset` | `id` for an AssetV1 or CollectionV1 account |
-| `getAssetBatch` | `ids` with 1–100 keys in request order. Missing or unsupported entries return null. |
+| `getAsset` | `id` for a Core asset or collection, legacy NFT mint, or compressed asset |
+| `getAssetBatch` | `ids` with 1–100 keys in request order, up to 16 distinct compressed assets. Missing or unsupported entries return null. |
 | `getAssetsByGroup` | `groupKey: "collection"` and `groupValue` |
 | `getAssetsByOwner` | `ownerAddress` |
-| `searchAssets` | `ownerAddress`, `grouping: ["collection", address]` or both |
+| `searchAssets` | `ownerAddress`, `grouping: ["collection", address]` or both. Optional boolean `compressed` selects mixed discovery. |
+| `getAssetProof` | `id` for one live compressed asset |
+| `getAssetProofBatch` | `ids` with 1–16 compressed IDs. Returns a proof map keyed by ID. |
+| `verifyAssetProof` | Lux extension taking `asset` and `proof` objects. Requires only the state RPC. |
 
-Lists accept `page` from 1 and `limit` from 1 to 100 (default 50). Results include `scope`, `total` and `indexSlot`. They follow raw address order. Only collection-only discovery is cached, for up to 30 seconds. Page reads recheck membership at or after the discovery slot. A transfer or membership change can require restarting pagination.
+**Core lists** are the default. They accept `page` from 1 and `limit` from 1 to 100 (default 50). Results include `scope`, `total` and `indexSlot`. They follow raw address order. Only collection-only discovery is cached, for up to 30 seconds. Page reads recheck membership at or after the discovery slot. A transfer or membership change can require restarting pagination.
 
-This subset returns on-chain names and URIs. It omits off-chain art, plugin flags, legacy Token Metadata, fungibles, compressed assets and proofs. A zero owner count covers Core only. See [limits and errors](docs/specs/01a28ff1d5c573b0-core-das.md) and [research and measurements](docs/stories/01a28ff1d5c57c38-core-das-validation.md).
+**Mixed lists** use `"scope":"all"`, pages from 1 and limits from 1 to 16 (default 10). Lux rechecks ownership, collection membership and leaf proofs. `candidates` counts provider rows and `total` counts accepted rows on this page. Discovery can omit assets. An empty page cannot prove absence.
+
+```bash
+curl -sS http://127.0.0.1:8891/ -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"getAssetProof","params":{"id":"BP3Rs1rno3e1HYBW5NDLJpLLE75evJ5cyU3pnxE8vng1"}}'
+python3 crates/lux-das/bench.py
+```
+
+Compressed proofs bind the leaf to an active finalized tree root. Treat display text and URIs as hints. Lux never fetches off-chain files. Fungibles, plugin details, token-native metadata extensions and historical proofs remain outside this subset. See [mixed read and error semantics](docs/specs/01a2901828627fab-mixed-das.md), [mainnet benchmark](docs/stories/01a290182862724b-mixed-das-validation.md) and [Core discovery](docs/specs/01a28ff1d5c573b0-core-das.md).
 
 ## Lux vs Other Maintained Solana Clients
 
@@ -105,7 +117,7 @@ Full breakdown in [Hardware Comparison](docs/01a27155f12f7e64-hardware-requireme
 | `lux-read` | Coalesced `base64+zstd` read engine, NSDI'24 SIEVE cache, WS invalidation, adaptive hedging & PARP quorum |
 | `lux-tpu` | Epoch leader tracker, local `SlotClock`, pre-warmed mTLS QUIC pool, direct leader writer |
 | `lux-client` | Unified `LuxClient` async facade, cluster presets, and `--p2p-pool` prober |
-| `lux-das` | Standalone, read-only Metaplex Core asset queries over standard RPC |
+| `lux-das` | Standalone Core, Token Metadata and Bubblegum reader with active-root verification |
 | `lux-cli` | Single `lux` binary (CLI + Axum JSON-RPC/REST proxy + local `jsonParsed` decoders) |
 
 ## Protocol Limits

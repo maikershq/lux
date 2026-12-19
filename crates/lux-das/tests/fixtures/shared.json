@@ -1,0 +1,107 @@
+{
+  "header": {
+    "owner": "cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK",
+    "space": 1080312,
+    "executable": false,
+    "data": [
+      "AQBAAAAADgAAAM1hQ0wOOPzLNuPzyfBHzOyn5uWtjFYMSYd6KjpIJXwMS8uHDAAAAAAAAAAAAAAi/QAAAAAAACIAAAAAAAAAQAAAAAAAAAA=",
+      "base64"
+    ]
+  },
+  "root": "zcsAswVPaNgVwfYHNbUzSoZqCFCtJqIHtcENb0jBlew=",
+  "paths": [
+    {
+      "asset": {
+        "interface": "V1_NFT",
+        "id": "1CxHtaoQxTHvodYknnUkeCXreCQ9Qt6E3QURJ1j5DSA",
+        "compression": {
+          "eligible": false,
+          "compressed": true,
+          "data_hash": "FpQXtQYbnKhoiFzPgY57REii1sXBpHc1VycGAPfLUbYU",
+          "creator_hash": "Ab9mXRaQEA1QuiGUgBj68siPSqZNwQ2F9izNtFkghudE",
+          "asset_hash": "4QZnKi7YXrThdWsfGigMLjjrzPZMgAZLJVn8W3UHBFev",
+          "tree": "4NxSi99mo5hj3BZP6kxWVPgL6skwW6264YNn4LP3X8ML",
+          "seq": 58297,
+          "leaf_id": 2100
+        },
+        "ownership": {
+          "frozen": false,
+          "delegated": false,
+          "delegate": null,
+          "ownership_model": "single",
+          "owner": "Bp4zTEp36Ju3dcshGkfDg6hSRVC5orhTB8JjMKpsHLtx"
+        },
+        "burnt": false
+      },
+      "proof": {
+        "root": "ErL7eocqq5EeD6hNbFEGvEZMMCdjm6UurtRLXFo6c52T",
+        "proof": [
+          "4GXmvNDCX8mdTbWQBJzSBeusegKVWYga3ugtPsCy29fG",
+          "EQYPpiJY9YsLPyseZMXFHCc4uRxqRfSPXAGWwhx3pnSZ",
+          "4yFNwtghH46bJrcdAaRRhYoVZRXeViaSsofiZowVsmja",
+          "5gFT3mdhhYBczvdzoFR4juqZoBAfNnqVp5ygsCcRSLnF",
+          "HD1cBvSifvDd2vJCeDVnHFoWrWyWw9iM7fNJe39prgDE",
+          "xEGMQg6kHJky4VDDL3HYBTy4BFe8Miet3u5bFo2mVWa",
+          "RvDg5QA3PVVwz87mKBtKmBiVf6GPkyEfxRUwTGfa4Hq",
+          "9wEPH9r5pF5P1Way1a9gvDiqzckDYWAmopTVqZB9PfGx",
+          "7USP4xEvCYtMHMdnNnHmWZUZoXDvWyCUUzEZBMYCdgPh",
+          "EvxphsdRErrDMs9nhFfF4nzq8i1C2KSogA7uB96TPpPR",
+          "HpMJWAzQv9HFgHBqY1o8V1B27sCYPFHJdGivDA658jEL",
+          "925J9iwDKvTZEXdB4SYnuauszZjaUEQjFkLPtKk8Gby1",
+          "4YCF1CSyTXm1Yi9W9JeYevawupkomdgy2dLxEBHL9euq",
+          "E3oMtCuPEauftdZLX8EZ8YX7BbFzpBCVRYEiLxwPJLY2"
+        ],
+        "node_index": 18484,
+        "leaf": "4QZnKi7YXrThdWsfGigMLjjrzPZMgAZLJVn8W3UHBFev",
+        "tree_id": "4NxSi99mo5hj3BZP6kxWVPgL6skwW6264YNn4LP3X8ML"
+      }
+    },
+    {
+      "asset": {
+        "interface": "V1_NFT",
+        "id": "1DpMUY5v14rp8WvzUzR8jx5BAHSiRwd9kQ5ZfKKNshp",
+        "compression": {
+          "eligible": false,
+          "compressed": true,
+          "data_hash": "52eKJv8zMD541ZGbBnimzgMkNn9CAxw82JPxBkwugA2m",
+          "creator_hash": "Ab9mXRaQEA1QuiGUgBj68siPSqZNwQ2F9izNtFkghudE",
+          "asset_hash": "AmF69RYDFJLK5KAW7WQ6VLwYsE6fM3TVLnkywX26fvQ1",
+          "tree": "4NxSi99mo5hj3BZP6kxWVPgL6skwW6264YNn4LP3X8ML",
+          "seq": 49951,
+          "leaf_id": 2276
+        },
+        "ownership": {
+          "frozen": false,
+          "delegated": false,
+          "delegate": null,
+          "ownership_model": "single",
+          "owner": "7bTKqmpnrwWYJWt1ZZndw1VX374KQvtYhJHGkmkyS3HU"
+        },
+        "burnt": false
+      },
+      "proof": {
+        "root": "ErL7eocqq5EeD6hNbFEGvEZMMCdjm6UurtRLXFo6c52T",
+        "proof": [
+          "GU8cFvu4YKQkG8wm2vtYEqBuaM6tcXZXK6LNor3Qvkad",
+          "3oFNjt2fZT3tAyEcYPtSYDbD9KQ3KS5YvR8pudSTYTbJ",
+          "88o3cMevk2VQG6dFRKmV5FVuJkfGsN5x1tdZDAhBvN1X",
+          "7SiCgn6YtUW3tt7xDfSGGAkMRaM2tADG3eUyKh8VMdUD",
+          "6j3eV2LGcZDXhkJrrHUGwzkiUw82fDRxKYsQewqzE6xD",
+          "6i8PCqUhd7ukjncCczkvLAAFTyPYD3qmzNsrnXvQA7xn",
+          "FQVbHFpGYjJYXoaAnjE9EJkpkQ8xzSfYz8shCE8hy3vz",
+          "FBnJfjDbH2eMiEoC46dTQ8Qbifzh78U1ybpiPMwEozNB",
+          "7USP4xEvCYtMHMdnNnHmWZUZoXDvWyCUUzEZBMYCdgPh",
+          "EvxphsdRErrDMs9nhFfF4nzq8i1C2KSogA7uB96TPpPR",
+          "HpMJWAzQv9HFgHBqY1o8V1B27sCYPFHJdGivDA658jEL",
+          "925J9iwDKvTZEXdB4SYnuauszZjaUEQjFkLPtKk8Gby1",
+          "4YCF1CSyTXm1Yi9W9JeYevawupkomdgy2dLxEBHL9euq",
+          "E3oMtCuPEauftdZLX8EZ8YX7BbFzpBCVRYEiLxwPJLY2"
+        ],
+        "node_index": 18660,
+        "leaf": "AmF69RYDFJLK5KAW7WQ6VLwYsE6fM3TVLnkywX26fvQ1",
+        "tree_id": "4NxSi99mo5hj3BZP6kxWVPgL6skwW6264YNn4LP3X8ML"
+      }
+    }
+  ],
+  "offset": 16672
+}

@@ -11,9 +11,26 @@ pub const PREFIX: usize = 2048;
 
 #[derive(Deserialize)]
 pub struct Account {
-    owner: String,
-    executable: bool,
+    pub owner: String,
+    pub executable: bool,
+    #[serde(default)]
+    pub space: Option<usize>,
     data: (String, String),
+}
+
+impl Account {
+    pub fn bytes(&self, cap: usize) -> Result<Vec<u8>, Error> {
+        if self.executable || self.data.1 != "base64" || self.data.0.len() > cap.div_ceil(3) * 4 {
+            return Err(Error::Malformed);
+        }
+        let bytes = STANDARD
+            .decode(&self.data.0)
+            .map_err(|_| Error::Malformed)?;
+        if bytes.len() > cap {
+            return Err(Error::Malformed);
+        }
+        Ok(bytes)
+    }
 }
 
 #[derive(Debug)]
@@ -66,13 +83,7 @@ pub fn decode(id: Pubkey, account: Option<Account>) -> Result<Option<Record>, Er
     if a.owner != PROGRAM || a.executable {
         return Ok(None);
     }
-    if a.data.1 != "base64" || a.data.0.len() > PREFIX.div_ceil(3) * 4 {
-        return Err(Error::Malformed);
-    }
-    let bytes = STANDARD.decode(a.data.0).map_err(|_| Error::Malformed)?;
-    if bytes.len() > PREFIX {
-        return Err(Error::Malformed);
-    }
+    let bytes = a.bytes(PREFIX)?;
     let mut c = Cursor(&bytes);
     let kind = c.take(1)?[0];
     if !matches!(kind, 1 | 5) {
@@ -137,6 +148,7 @@ mod tests {
             Pubkey::default(),
             Some(Account {
                 executable: false,
+                space: None,
                 owner: PROGRAM.to_owned(),
                 data: (b64.to_owned(), "base64".to_owned()),
             }),

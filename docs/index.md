@@ -12,6 +12,7 @@ AI-agent browsing map for `lux`.
 
 | Document | Description |
 | --- | --- |
+| [Mixed DAS reads](./specs/01a2901828627fab-mixed-das.md) | Defines mixed discovery, legacy ownership, compressed leaf verification and trust boundaries. |
 | [Core DAS queries](./specs/01a28ff1d5c573b0-core-das.md) | Defines the read-only asset service, account validation, limits and failure behavior. |
 | [Architecture and protocol spec](./specs/01a270f9d05b7bde-architecture-and-protocol.md) | Defines workspace crate boundaries, Solana 2026 wire formats (Gossip CRDS, Repair/Merkle Shreds, TPU QUIC mTLS), read-optimization pipeline, acceptance criteria, and test plan. |
 | [Zero-provider P2P pool and Mainnet shreds spec](./specs/01a2715cd15c7328-zero-provider-p2p-pool-and-mainnet-shreds.md) | Specifies `--p2p-pool` Gossip RPC/WS capability probing, EWMA load-spreading, `--quorum N` anti-spoof read consensus, and Agave 4.x/Alpenglow `BlockComponent` multi-peer `ServeRepair` decoding. |
@@ -22,6 +23,7 @@ AI-agent browsing map for `lux`.
 
 | Document | Description |
 | --- | --- |
+| [Mixed DAS validation](./stories/01a290182862724b-mixed-das-validation.md) | Reproduces Bubblegum and Token Metadata checks, the root read budget and release measurements. |
 | [Core DAS validation](./stories/01a28ff1d5c57c38-core-das-validation.md) | Compares mainnet scans with paged reads, records memory measurements and explains why owner lookups rediscover keys. |
 | [Bootstrap and live validation](./stories/01a270f9d05d7216-bootstrap-and-live-validation.md) | Live `solana-test-validator 3.0.15` and Mainnet-Beta validation report, measured footprint and latency benchmarks, protocol bugs caught, and known limits. |
 | [Live Mainnet `--p2p-pool` and Alpenglow shreds validation](./stories/01a271683fd470b9-mainnet-p2p-pool-and-alpenglow-shreds.md) | Live Solana Mainnet-Beta validation of zero-provider Gossip RPC swarming, `--quorum 2` anti-spoof reads, `SIMD-0385` Transaction V1, and pure-UDP Alpenglow block decoding (`832` shreds, exact PoH blockhash match). |

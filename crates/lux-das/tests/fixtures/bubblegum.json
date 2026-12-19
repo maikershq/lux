@@ -1,0 +1,221 @@
+[
+  {
+    "asset": {
+      "id": "D85MZkvir9yQZFDHt8U2ZmS7D3LXKdiSjvw2MBdscJJa",
+      "interface": "V1_NFT",
+      "compression": {
+        "eligible": false,
+        "compressed": true,
+        "data_hash": "7Mjdw4A1j4KMgzJK8jTjPFw7AoN7nXh2HQEK2UhiJYZh",
+        "creator_hash": "Ab9mXRaQEA1QuiGUgBj68siPSqZNwQ2F9izNtFkghudE",
+        "asset_hash": "91eAJoZoXMmLbxCGWo7tdfHT7ZDYZMLgJRaGi2ocPxwL",
+        "tree": "5i1rrMFvFfwCkR15cf66bEXM2LmtfffDfYegQ3qdWgcF",
+        "seq": 12203,
+        "leaf_id": 2175
+      },
+      "ownership": {
+        "frozen": false,
+        "delegated": false,
+        "delegate": null,
+        "ownership_model": "single",
+        "owner": "E645TckHQnDcavVv92Etc6xSWQaq8zzPtPRGBheviRAk"
+      },
+      "burnt": false
+    },
+    "proof": {
+      "root": "Fbz814X8v1xyFkGBShpwk9vsEKKv4XbsWRoFire3z3XE",
+      "proof": [
+        "F9u6UNkD6LYRdcmAiaySDMVgHH5twHFoGM6SgcLcFN8E",
+        "89KmAg6NuRkwbSmpEU2fH8tJmuoGkwAwkV7MZaTRuRyE",
+        "2zXHSBxXcnAq7SLPvD1CyhuHeRMtWtLosJqfhg2QrnRE",
+        "FcY6kEzNUpyYEd9ccMh79M4LhC93TxWEsNDDbUGd4cF7",
+        "DV19sAF6Gyby1QSspvVCpD5JCXTdhdFjLrmphZ4ace1z",
+        "ETGZ2tzoMUybTqQyDAJBzBZ3DzRhHbNB2hnTj9MfvLik",
+        "2ULHucFbasAMYyUZt78N3sxzGJbCFhVQGcEhd1ctm1d2",
+        "CjW6bkC6pHnPAWN1EBFzDfzxA47x1oWsiDHxcfxuB18T",
+        "Hz7AJpc1QqK2V5tykYYWbKQqEdu43cDBUDJyYSMMMyp4",
+        "EvxphsdRErrDMs9nhFfF4nzq8i1C2KSogA7uB96TPpPR",
+        "HpMJWAzQv9HFgHBqY1o8V1B27sCYPFHJdGivDA658jEL",
+        "B9eMx12dnDyooibvJri6X9mqvpyZFhHQkPCfNrYq3fQw",
+        "4YCF1CSyTXm1Yi9W9JeYevawupkomdgy2dLxEBHL9euq",
+        "E3oMtCuPEauftdZLX8EZ8YX7BbFzpBCVRYEiLxwPJLY2"
+      ],
+      "node_index": 18559,
+      "leaf": "91eAJoZoXMmLbxCGWo7tdfHT7ZDYZMLgJRaGi2ocPxwL",
+      "tree_id": "5i1rrMFvFfwCkR15cf66bEXM2LmtfffDfYegQ3qdWgcF"
+    },
+    "header": {
+      "owner": "cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK",
+      "executable": false,
+      "space": 1080312,
+      "data": [
+        "AQBAAAAADgAAAAyMsvWjnjlrTR9+Y+diogbghsN6doaJK2jkaB77IBtsJMmHDAAAAAAAAAAAAACp0wAAAAAAACkAAAAAAAAAQAAAAAAAAAA=",
+        "base64"
+      ]
+    },
+    "root": "2PnzeSo3EegO35QB80hXq9C5FWrYXJ8Nc6E7N5ZIkQk="
+  },
+  {
+    "asset": {
+      "id": "1fPsDxQqu1TQyfuBxg4RWe11od2xpHqJGAvnEReFX7E",
+      "interface": "V1_NFT",
+      "compression": {
+        "eligible": false,
+        "compressed": true,
+        "data_hash": "hJ3VjGr5aJisgnYFvkZYDha5BN3ETKSxKZaD8SzWghu",
+        "creator_hash": "4TYUNUjF9JgCXqK7xhPPGNV1GEiZERpgczYUDLfc2A6z",
+        "asset_hash": "2jWhHX3jU6ipJh3i2GFLHLd29FSQbt9qZVpmAoJHx1au",
+        "tree": "BPzXdgUEFq1NTsx3PDUZ1WYKJipDscBSMrmCn3e5epev",
+        "seq": 48019,
+        "leaf_id": 47949
+      },
+      "ownership": {
+        "frozen": false,
+        "delegated": true,
+        "delegate": "G38uyGm4mH4JLgcnSg45KhoKfcdNjsMkhwK2sD3nA2AC",
+        "ownership_model": "single",
+        "owner": "9BnabmfyWANzTQuqg3q5aPhdpSjyQB7dqguz5uYprf1h"
+      },
+      "burnt": false,
+      "grouping": [
+        {
+          "group_key": "collection",
+          "group_value": "9MUuiC1RXVSciiUJxMV1cEpupzer1vEngAfUtECgtrFv"
+        }
+      ],
+      "content": {
+        "json_uri": "https://teal-official-roadrunner-527.mypinata.cloud/ipfs/bafybeicsr4dpizdhajg2wweoo6dvbzley2uxw45ec3ykf4c22snjjr3cjq/Chiquita.json",
+        "metadata": {
+          "name": "Chiquita #23897",
+          "symbol": "CHIQUITA",
+          "token_standard": "NonFungible"
+        }
+      },
+      "creators": [
+        {
+          "address": "G38uyGm4mH4JLgcnSg45KhoKfcdNjsMkhwK2sD3nA2AC",
+          "share": 100,
+          "verified": true
+        }
+      ],
+      "royalty": {
+        "royalty_model": "creators",
+        "target": null,
+        "percent": 0.01,
+        "basis_points": 100,
+        "primary_sale_happened": false,
+        "locked": false
+      },
+      "mutable": true,
+      "supply": {
+        "print_max_supply": 0,
+        "print_current_supply": 0,
+        "edition_nonce": null
+      }
+    },
+    "proof": {
+      "root": "BYynsebvJ3RofP8tTmJFNSz5iuqLHqUxSRvedfWjZ2dE",
+      "proof": [
+        "BdoxHJQQBth5JT1TfCPqZUhgMgAcEJyF2q44FEz2Up4W",
+        "4RVymcdeTb3TZBuofZC8FN5WTBj3XNC9axBk9ngXYUXD",
+        "CvTNoXjLzw6kkPuPSUEDGGt1Hb5zzPYZQCZVkbMSiUky",
+        "33o5WkmzYEfnmasC2KeKVK6Ddy7UX52J7tzs4tK3pfcP",
+        "6Ukcev4ttFbnKBtmizMM46aey9wezJvwyN3PnFdfizwc",
+        "4pkyg7fnkQyD6K2nuD51WAK3SvGKMfuPrs6FZ4E1hyht",
+        "J34HWRmfB6E5Fwy19Wh9FCPwVy5kggPFwKUyKgMihVFs",
+        "2nDLtqigiE2gsyuSV87SnfzwBKWgpbrBmRGEEiisUWmx",
+        "D97niCjsn5JwCGTqFUS5gfxsuZgUxQAWEAjo2NXTqTqr",
+        "DHU62fTTe5DpgeeWbvJGHdctbK5SBxgP54HwMVVXFMzu",
+        "2JAcbBzGfHxJgJaMYJfXybmprtLMqKcpFxYEPCq9Rmnk",
+        "3h1e5twyxDZR2V1i9na2Mp99cVJNfL1kuz8geTm2NZ3V",
+        "HdspsgKhAwHjtxoycZMcH2XqWbDH2WKwBTiXoYKHvcr1",
+        "AtkHrJrTekMt8cLgeQ6UbU8mwyLyCcvzBPdht9GXW63m",
+        "HYmdU14pH6VxqQPhSTU1A8iWwiSsFaxJkMnHVPbPswVY",
+        "FN8ncZWBVYagUZ3YWenDdWqhaEkavch8nZe656bQjGdJ",
+        "3hP4ZEe5ckbdHbYStC8uoqeJLFMcbdWDqN5J4qshktig",
+        "GCXyEHiFMtRFTNFT5LNHwxiXZfooBpUMGSkjyz7pfcS5"
+      ],
+      "node_index": 310093,
+      "leaf": "2jWhHX3jU6ipJh3i2GFLHLd29FSQbt9qZVpmAoJHx1au",
+      "tree_id": "BPzXdgUEFq1NTsx3PDUZ1WYKJipDscBSMrmCn3e5epev"
+    },
+    "header": {
+      "owner": "cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK",
+      "executable": false,
+      "space": 302200,
+      "data": [
+        "AQBAAAAAEgAAAKSH8pFn5C3AhZnKzbY4MWc5ZuGMmG+WsAO/mobKUmpHaF+5FwAAAAAAAAAAAACk5AEAAAAAACQAAAAAAAAAQAAAAAAAAAA=",
+        "base64"
+      ]
+    },
+    "root": "nMYWidQ1h83f1qNUGXod4Tk+CsXI1IZA4Gpini06mJk="
+  },
+  {
+    "asset": {
+      "id": "BP3Rs1rno3e1HYBW5NDLJpLLE75evJ5cyU3pnxE8vng1",
+      "interface": "MplBubblegumV2",
+      "compression": {
+        "eligible": false,
+        "compressed": true,
+        "data_hash": "3wqMP7qVdom8M5opRVY9maxayettdXVpuPcEMvvp6Fd7",
+        "creator_hash": "9zdybwht8HvSjBCcqSkK84DHxKfreFBRa1i7pCmqky72",
+        "collection_hash": "By2hUq9JrLh8iHSd8s1t3mdBH7Zr1tyXAj8Pyvmmj9s5",
+        "asset_data_hash": "EKDHSGbrGztomDfuiV4iqiZ6LschDJPsFiXjZ83f92Md",
+        "flags": 0,
+        "asset_hash": "GaGAqBt4SnpN8WbmCCQqWjK1FsiCSDjmpEbeRfaESK99",
+        "tree": "4AHmFjui53erxHJ1m4yzENvMDooVQVYu5yaU5zAPPYZc",
+        "seq": 35977,
+        "leaf_id": 35976
+      },
+      "ownership": {
+        "frozen": false,
+        "non_transferable": false,
+        "delegated": false,
+        "delegate": null,
+        "ownership_model": "single",
+        "owner": "9BnabmfyWANzTQuqg3q5aPhdpSjyQB7dqguz5uYprf1h"
+      },
+      "burnt": false,
+      "grouping": [
+        {
+          "group_key": "collection",
+          "group_value": "CFLrsWTz2YuSutSrdphgA4S7TqCqthkPEnACqArrtDRX"
+        }
+      ]
+    },
+    "proof": {
+      "root": "5UQEzWopp8WWLHog1iBhAazrFEbGg2ciNW2w4wfxLMBf",
+      "proof": [
+        "DXNFFrSxypReiLmynZ3D9qLsGaTbzBDYixjLLwSgbhE6",
+        "3LrJiroA5AcMggBRoVye63das7BtbBhWK25NZUpqxz17",
+        "6wSYG5KhRzDm1XotMZb1QZujqJjzSsn1XPgAP8HajWDX",
+        "5wdGuXr15r7iMCFY3nFKFuZzMF2kezGYGf3Jt1tBvbKX",
+        "AUM55t5nEYa15qWkjaoQYBcYgfhBdf7nUBYZziGjZUhr",
+        "F1ukTqeJB39dPfvmZ8tTKM2iFgFWYVmuzDBMyh7Dy7AM",
+        "eKLGxiMBYP7wn6TcgEiQcWdLdaUmeFH3UJBJTB49pN3",
+        "8G9NL9gxXn847TDD4d8dJCezBMeFZ1iNTni7pryP36xK",
+        "FrVZ19Cb3r5HFVRrtJqHM2noGMb9eARes8GXPT9ffKkL",
+        "C7nTmnHpwgpQp2nvuXZzAqEG3bPQRV54NhYwzyqoqdTP",
+        "5yFhgfhoLLMoe4dTciooUq6KSQkkkCn3z9vceuHc6KwU",
+        "5PstFgr7sv7tjCfgNFnAYiwza9wEopnkoGKNfUW7TScj",
+        "D4YCc8Csvxh7RrsmbU7knbESssyGVTgheJ8PborgeXYy",
+        "6HxVBeEECiHY6Sf8hnNZQ7n9TR1hhDhGsaGusz9H7PSr",
+        "9GQM5oR4qNtQpGxgWRjYkf4ZKGEXgrbqz9eEhrmkou72",
+        "DFfPg3DR4faaSfQvj4f7yfBQHjjij9LhQwswucUaGihj"
+      ],
+      "node_index": 101512,
+      "leaf": "GaGAqBt4SnpN8WbmCCQqWjK1FsiCSDjmpEbeRfaESK99",
+      "tree_id": "4AHmFjui53erxHJ1m4yzENvMDooVQVYu5yaU5zAPPYZc"
+    },
+    "header": {
+      "owner": "mcmt6YrQEMKw8Mw43FmpRLmf7BqRnFMKmAcbxE3xkAW",
+      "executable": false,
+      "space": 35960,
+      "data": [
+        "AQBAAAAAEAAAAFbVtz5eNliwTVEK3ebZLYyZXPGw+el9HhRtYiEl1F3zOI3LFQAAAAAAAAAAAACexQAAAAAAAB4AAAAAAAAAQAAAAAAAAAA=",
+        "base64"
+      ]
+    },
+    "root": "QnO1YCcHsMob35ovBwf66XczQxjmDpOMunoNqUyqS2I="
+  }
+]

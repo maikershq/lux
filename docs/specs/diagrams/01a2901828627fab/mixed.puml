@@ -1,0 +1,17 @@
+@startuml
+skinparam backgroundColor white
+skinparam shadowing false
+start
+:Read finalized account headers;
+if (Core account?) then (yes)
+  :Decode Core record;
+elseif (Live token mint?) then (yes)
+  :Read metadata PDA and check holder;
+else (absent)
+  :Obtain leaf and sibling witnesses;
+  :Recompute ID, leaf and path;
+  :Check finalized active tree root;
+endif
+:Return matched records or explicit error;
+stop
+@enduml

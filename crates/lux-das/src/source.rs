@@ -1,4 +1,4 @@
-//! Only two RPC methods, both with bounded payloads. Never echo upstream URLs or RPC error bodies.
+//! Bounded transport for finalized account reads and optional DAS witnesses. Never echo upstream URLs or RPC error bodies.
 use std::time::Duration;
 
 use lux_wire::types::Pubkey;
@@ -20,14 +20,14 @@ pub struct Source {
 }
 
 #[derive(Deserialize)]
-struct Context {
-    slot: u64,
+pub struct Context {
+    pub slot: u64,
 }
 
 #[derive(Deserialize)]
-struct Answer<T> {
-    context: Context,
-    value: Vec<T>,
+pub struct Answer<T> {
+    pub context: Context,
+    pub value: Vec<T>,
 }
 
 #[derive(Deserialize)]
@@ -39,7 +39,7 @@ struct RpcError {
 struct Response<T> {
     jsonrpc: String,
     id: u64,
-    result: Option<Answer<T>>,
+    result: Option<T>,
     error: Option<RpcError>,
 }
 
@@ -78,12 +78,25 @@ impl Source {
         Ok(Self { http, url })
     }
 
-    async fn read<T: DeserializeOwned>(
+    pub async fn read<T: DeserializeOwned>(
         &self,
         method: &str,
         params: Value,
         cap: usize,
     ) -> Result<Answer<T>, Error> {
+        let answer: Answer<T> = self.call(method, params, cap).await?;
+        if answer.context.slot == 0 {
+            return Err(Error::Malformed);
+        }
+        Ok(answer)
+    }
+
+    pub async fn call<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: Value,
+        cap: usize,
+    ) -> Result<T, Error> {
         let mut res = self
             .http
             .post(self.url.clone())
@@ -115,10 +128,7 @@ impl Source {
                 _ => Error::Upstream,
             });
         }
-        response
-            .result
-            .filter(|r| r.context.slot > 0)
-            .ok_or(Error::Malformed)
+        response.result.ok_or(Error::Malformed)
     }
 
     pub async fn discover(&self, filter: Filter) -> Result<(Box<[Pubkey]>, u64), Error> {
@@ -157,31 +167,45 @@ impl Source {
         Ok((ids.into_boxed_slice(), result.context.slot))
     }
 
+    pub async fn accounts(
+        &self,
+        chunk: &[Pubkey],
+        floor: u64,
+        offset: usize,
+        length: usize,
+    ) -> Result<(Vec<Option<Account>>, u64), Error> {
+        if chunk.is_empty() || chunk.len() > 100 {
+            return Err(Error::Params);
+        }
+        let fetch = || {
+            self.read(
+                "getMultipleAccounts",
+                json!([chunk,{
+                    "encoding":"base64","commitment":"finalized","minContextSlot":floor,
+                    "dataSlice":{"offset":offset,"length":length}
+                }]),
+                MAX_PAGE,
+            )
+        };
+        // Load-balanced RPCs can route hydration to a replica one slot behind discovery.
+        let result: Answer<Option<Account>> = match fetch().await {
+            Err(Error::Behind) if floor > 0 => {
+                tokio::time::sleep(Duration::from_millis(450)).await;
+                fetch().await?
+            }
+            other => other?,
+        };
+        if result.value.len() != chunk.len() || result.context.slot < floor {
+            return Err(Error::Malformed);
+        }
+        Ok((result.value, result.context.slot))
+    }
+
     pub async fn hydrate(&self, ids: &[Pubkey], floor: u64) -> Result<Vec<Option<Record>>, Error> {
         let mut rows = Vec::with_capacity(ids.len());
         for chunk in ids.chunks(100) {
-            let fetch = || {
-                self.read(
-                    "getMultipleAccounts",
-                    json!([chunk,{
-                        "encoding":"base64","commitment":"finalized","minContextSlot":floor,
-                        "dataSlice":{"offset":0,"length":core::PREFIX}
-                    }]),
-                    MAX_PAGE,
-                )
-            };
-            // Load-balanced RPCs can route hydration to a replica one slot behind discovery.
-            let result: Answer<Option<Account>> = match fetch().await {
-                Err(Error::Behind) if floor > 0 => {
-                    tokio::time::sleep(Duration::from_millis(450)).await;
-                    fetch().await?
-                }
-                other => other?,
-            };
-            if result.value.len() != chunk.len() || result.context.slot < floor {
-                return Err(Error::Malformed);
-            }
-            for (&id, account) in chunk.iter().zip(result.value) {
+            let (values, _) = self.accounts(chunk, floor, 0, core::PREFIX).await?;
+            for (&id, account) in chunk.iter().zip(values) {
                 rows.push(core::decode(id, account)?);
             }
         }

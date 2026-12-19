@@ -64,3 +64,9 @@ status: active
 The [DAS service](specs/01a28ff1d5c573b0-core-das.md) runs separately from the transaction proxy. It uses standard RPC filters and sorted addresses, then reads bounded account prefixes for each page. Only collection membership can be reused between requests. A transfer outside an owner page changed the total without changing visible assets or collection size.
 
 [Two mainnet collections](stories/01a28ff1d5c57c38-core-das-validation.md) demonstrated the savings and the smaller benefit on short lists. A persistent index adds an ingestion and recovery workload. Reconsider one when repeated discovery exceeds the upstream scan budget, when the workload mostly reads entire collections, or when consumers require compressed history and proofs.
+
+## 2026-12-19 · Verify on demand and share tree reads
+
+[Mixed DAS](specs/01a2901828627fab-mixed-das.md) keeps the existing Core discovery default. A caller or an optional DAS service supplies compressed witnesses. Check each full path and read each distinct active root once per request. Reread the header to detect movement. A proof service can withhold data, and the state RPC can misreport finalized state. Keep those trust decisions explicit. Owners and collections need positive evidence. An indexer's label alone is insufficient.
+
+For legacy assets, derive the Token Metadata PDA locally and fetch it alongside the mint and holder account in a single finalized bank. This avoids trusting an indexer's balances and makes the extra witness optional. Revisit selective event ingestion if independent enumeration, historical proofs, or busy trees make the [measured design](stories/01a290182862724b-mixed-das-validation.md) unsuitable.
