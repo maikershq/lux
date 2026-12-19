@@ -1,0 +1,22 @@
+@startuml
+skinparam backgroundColor white
+skinparam shadowing false
+hide footbox
+actor Caller
+participant "Lux DAS" as D
+collections "Bounded key cache" as C
+participant "Solana RPC" as R
+Caller -> D: Read asset(s) or filtered page
+opt Owner or collection
+  D -> C: Find sorted IDs and discovery slot
+  alt Owner supplied or collection cache miss
+    D -> R: Filter Core accounts, zero data bytes
+    R --> D: Keys and finalized slot
+    D -> C: Cache collection-only IDs briefly
+  end
+end
+D -> R: Read requested IDs at or after discovery
+R --> D: Bounded account prefixes
+D -> D: Validate program, type and membership
+D --> Caller: On-chain records or explicit error
+@enduml

@@ -1,0 +1,16 @@
+[package]
+name = "lux-das"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Read-only Metaplex Core asset queries over standard Solana RPC"
+
+[dependencies]
+axum.workspace = true
+base64.workspace = true
+clap.workspace = true
+lux-wire = { path = "../lux-wire" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

@@ -58,3 +58,9 @@ status: active
   - *`reed-solomon-simd` (Leopard / $GF(2^{16})$)*: Uses $GF(2^{16})$ Cantor basis, which is wire-incompatible with Solana's $GF(2^8)$ Merkle shreds. Kept `reed-solomon-erasure` with `simd-accel` + cached codecs instead.
   - *Unconstrained UDP GSO on single-tx QUIC writes*: Micro-bursts degrade pacing for individual transaction streams (`arXiv:2505.09222`).
 - **Reversal trigger**: Revisit `GF(2^16)` erasure coding or 0-RTT only if a future Solana SIMD changes shred Galois fields or validator TPU QUIC servers explicitly accept and require 0-RTT.
+
+## 2026-12-19 — Discover Core keys on demand
+
+The [DAS service](specs/01a28ff1d5c573b0-core-das.md) runs separately from the transaction proxy. It uses standard RPC filters and sorted addresses, then reads bounded account prefixes for each page. Only collection membership can be reused between requests. A transfer outside an owner page changed the total without changing visible assets or collection size.
+
+[Two mainnet collections](stories/01a28ff1d5c57c38-core-das-validation.md) demonstrated the savings and the smaller benefit on short lists. A persistent index adds an ingestion and recovery workload. Reconsider one when repeated discovery exceeds the upstream scan budget, when the workload mostly reads entire collections, or when consumers require compressed history and proofs.

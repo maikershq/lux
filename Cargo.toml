@@ -7,6 +7,7 @@ members = [
     "crates/lux-tpu",
     "crates/lux-client",
     "crates/lux-cli",
+    "crates/lux-das",
 ]
 
 [workspace.package]

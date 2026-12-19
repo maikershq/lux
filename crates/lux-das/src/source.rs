@@ -1,0 +1,190 @@
+//! Only two RPC methods, both with bounded payloads. Never echo upstream URLs or RPC error bodies.
+use std::time::Duration;
+
+use lux_wire::types::Pubkey;
+use reqwest::{Client, Url, redirect};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+use crate::{
+    Error, Filter,
+    core::{self, Account, PROGRAM, Record},
+};
+
+const MAX_DISCOVERY: usize = 8 * 1024 * 1024;
+const MAX_PAGE: usize = 512 * 1024;
+
+pub struct Source {
+    http: Client,
+    url: Url,
+}
+
+#[derive(Deserialize)]
+struct Context {
+    slot: u64,
+}
+
+#[derive(Deserialize)]
+struct Answer<T> {
+    context: Context,
+    value: Vec<T>,
+}
+
+#[derive(Deserialize)]
+struct RpcError {
+    code: i64,
+}
+
+#[derive(Deserialize)]
+struct Response<T> {
+    jsonrpc: String,
+    id: u64,
+    result: Option<Answer<T>>,
+    error: Option<RpcError>,
+}
+
+#[derive(Deserialize)]
+struct Header {
+    owner: String,
+    executable: bool,
+}
+
+#[derive(Deserialize)]
+struct Hit {
+    #[serde(deserialize_with = "parse_key")]
+    pubkey: Pubkey,
+    account: Header,
+}
+
+fn parse_key<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Pubkey, D::Error> {
+    let key = <&str>::deserialize(d)?;
+    if key.len() > 44 {
+        return Err(serde::de::Error::custom("oversized public key"));
+    }
+    key.parse().map_err(serde::de::Error::custom)
+}
+
+impl Source {
+    pub fn new(url: &str) -> Result<Self, &'static str> {
+        let url = Url::parse(url).map_err(|_| "invalid RPC URL")?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err("expected HTTP(S) RPC");
+        }
+        let http = Client::builder()
+            .redirect(redirect::Policy::none())
+            .timeout(Duration::from_secs(12))
+            .build()
+            .map_err(|_| "cannot create RPC client")?;
+        Ok(Self { http, url })
+    }
+
+    async fn read<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: Value,
+        cap: usize,
+    ) -> Result<Answer<T>, Error> {
+        let mut res = self
+            .http
+            .post(self.url.clone())
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+            .send()
+            .await
+            .map_err(|_| Error::Upstream)?;
+        if res.status().as_u16() == 429 {
+            return Err(Error::Busy);
+        }
+        if !res.status().is_success() {
+            return Err(Error::Upstream);
+        }
+        let mut body = Vec::new();
+        while let Some(bytes) = res.chunk().await.map_err(|_| Error::Upstream)? {
+            if bytes.len() > cap - body.len() {
+                return Err(Error::TooLarge);
+            }
+            body.extend_from_slice(&bytes);
+        }
+        let response: Response<T> = serde_json::from_slice(&body).map_err(|_| Error::Malformed)?;
+        if response.jsonrpc != "2.0" || response.id != 1 {
+            return Err(Error::Malformed);
+        }
+        if let Some(err) = response.error {
+            return Err(match err.code {
+                429 | -32429 => Error::Busy,
+                -32016 => Error::Behind,
+                _ => Error::Upstream,
+            });
+        }
+        response
+            .result
+            .filter(|r| r.context.slot > 0)
+            .ok_or(Error::Malformed)
+    }
+
+    pub async fn discover(&self, filter: Filter) -> Result<(Box<[Pubkey]>, u64), Error> {
+        let mut filters = vec![json!({"memcmp":{"offset":0,"bytes":"2"}})];
+        if let Some(owner) = filter.owner {
+            filters.push(json!({"memcmp":{"offset":1,"bytes":owner}}));
+        }
+        if let Some(collection) = filter.collection {
+            filters.push(json!({"memcmp":{"offset":33,"bytes":"3"}}));
+            filters.push(json!({"memcmp":{"offset":34,"bytes":collection}}));
+        }
+        let result: Answer<Hit> = self
+            .read(
+                "getProgramAccounts",
+                json!([PROGRAM,{
+                    "commitment":"finalized","encoding":"base64","withContext":true,
+                    "filters":filters, "dataSlice":{"offset":0,"length":0}
+                }]),
+                MAX_DISCOVERY,
+            )
+            .await?;
+        if result.value.len() > 32_768 {
+            return Err(Error::TooLarge);
+        }
+        let mut ids = Vec::with_capacity(result.value.len());
+        for hit in result.value {
+            if hit.account.executable || hit.account.owner != PROGRAM {
+                return Err(Error::Malformed);
+            }
+            ids.push(hit.pubkey);
+        }
+        ids.sort_unstable();
+        if ids.windows(2).any(|p| p[0] == p[1]) {
+            return Err(Error::Malformed);
+        }
+        Ok((ids.into_boxed_slice(), result.context.slot))
+    }
+
+    pub async fn hydrate(&self, ids: &[Pubkey], floor: u64) -> Result<Vec<Option<Record>>, Error> {
+        let mut rows = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(100) {
+            let fetch = || {
+                self.read(
+                    "getMultipleAccounts",
+                    json!([chunk,{
+                        "encoding":"base64","commitment":"finalized","minContextSlot":floor,
+                        "dataSlice":{"offset":0,"length":core::PREFIX}
+                    }]),
+                    MAX_PAGE,
+                )
+            };
+            // Load-balanced RPCs can route hydration to a replica one slot behind discovery.
+            let result: Answer<Option<Account>> = match fetch().await {
+                Err(Error::Behind) if floor > 0 => {
+                    tokio::time::sleep(Duration::from_millis(450)).await;
+                    fetch().await?
+                }
+                other => other?,
+            };
+            if result.value.len() != chunk.len() || result.context.slot < floor {
+                return Err(Error::Malformed);
+            }
+            for (&id, account) in chunk.iter().zip(result.value) {
+                rows.push(core::decode(id, account)?);
+            }
+        }
+        Ok(rows)
+    }
+}

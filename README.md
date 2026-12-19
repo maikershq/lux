@@ -53,6 +53,37 @@ cargo build --release --bin lux
 
 `lux serve` exposes `POST /` (drop-in Solana JSON-RPC for `@solana/kit`, `web3.js`, `solana-cli`), `GET /health`, `GET /metrics`, `GET /v1/peers`, `GET /v1/leaders`, `GET /v1/accounts/{pubkey}`, and `POST /v1/send`. Key flags: `--p2p-pool`, `--quorum <N>`, `--rpc <URL>` (repeatable), `--ws <URL>`, `--no-gossip`, `--identity <KEYPAIR_JSON>`, `--fanout <N>`, `--rpc-fallback`.
 
+## Lightweight Core DAS service
+
+Run `lux-das` separately to read **uncompressed Metaplex Core** assets across collections. Supply a standard Solana RPC that accepts filtered `getProgramAccounts` and `getMultipleAccounts`. The RPC handles scans. The reader needs no local ledger or database.
+
+```bash
+export LUX_DAS_RPC=https://api.mainnet-beta.solana.com
+cargo run --locked --release -p lux-das
+# Or build and run the standalone image
+docker build -f Dockerfile.das -t lux-das .
+docker run --rm -e LUX_DAS_RPC -p 127.0.0.1:8891:8891 lux-das
+```
+
+Use a trusted network. The read-only service has no authentication. Public RPCs can throttle or disable scans. Check `GET /health` for liveness, coverage and cached key bytes. Send JSON-RPC 2.0 requests with a string or numeric ID and named parameters to `POST /`.
+
+```bash
+curl -sS http://127.0.0.1:8891/ -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getAssetsByGroup","params":{"groupKey":"collection","groupValue":"mA1K3VFobNqs8xw16CCyU5S1mqEfDdJByjMLvczxVch","limit":20,"page":1}}'
+```
+
+| Method | Named parameters |
+| --- | --- |
+| `getAsset` | `id` for an AssetV1 or CollectionV1 account |
+| `getAssetBatch` | `ids` with 1–100 keys in request order. Missing or unsupported entries return null. |
+| `getAssetsByGroup` | `groupKey: "collection"` and `groupValue` |
+| `getAssetsByOwner` | `ownerAddress` |
+| `searchAssets` | `ownerAddress`, `grouping: ["collection", address]` or both |
+
+Lists accept `page` from 1 and `limit` from 1 to 100 (default 50). Results include `scope`, `total` and `indexSlot`. They follow raw address order. Only collection-only discovery is cached, for up to 30 seconds. Page reads recheck membership at or after the discovery slot. A transfer or membership change can require restarting pagination.
+
+This subset returns on-chain names and URIs. It omits off-chain art, plugin flags, legacy Token Metadata, fungibles, compressed assets and proofs. A zero owner count covers Core only. See [limits and errors](docs/specs/01a28ff1d5c573b0-core-das.md) and [research and measurements](docs/stories/01a28ff1d5c57c38-core-das-validation.md).
+
 ## Lux vs Other Maintained Solana Clients
 
 Full breakdown in [Hardware Comparison](docs/01a27155f12f7e64-hardware-requirements-comparison.md) and [Landscape Audit](docs/01a27139aa9a7f86-solana-light-client-landscape.md).
@@ -74,6 +105,7 @@ Full breakdown in [Hardware Comparison](docs/01a27155f12f7e64-hardware-requireme
 | `lux-read` | Coalesced `base64+zstd` read engine, NSDI'24 SIEVE cache, WS invalidation, adaptive hedging & PARP quorum |
 | `lux-tpu` | Epoch leader tracker, local `SlotClock`, pre-warmed mTLS QUIC pool, direct leader writer |
 | `lux-client` | Unified `LuxClient` async facade, cluster presets, and `--p2p-pool` prober |
+| `lux-das` | Standalone, read-only Metaplex Core asset queries over standard RPC |
 | `lux-cli` | Single `lux` binary (CLI + Axum JSON-RPC/REST proxy + local `jsonParsed` decoders) |
 
 ## Protocol Limits
