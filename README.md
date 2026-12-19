@@ -31,34 +31,33 @@ The CLI also inspects peers and leaders, recovers shreds and verifies block fina
 
 ### Lightweight DAS service
 
-Set one or more Bubblegum tree addresses to index compressed NFTs locally. This example uses public mainnet trees. The Solana RPC must serve their finalized transaction history.
+Lux discovers Bubblegum V1 and V2 trees across Solana, replays their transactions into SQLite and generates proofs locally. Use a standard RPC with finalized history. No DAS provider required.
 
 ```bash
 export LUX_DAS_RPC=https://api.mainnet-beta.solana.com
-export LUX_DAS_TREES=FTG83dDUReFMssg3YJXzgg76Ei48HuQHRst2exqUD2na,29rBUjHBUcE5kFAs4Bn6tA6E6K3fpFoihNGqXdTveBfS
-export LUX_DAS_INDEX_DB=./assets.db
+export LUX_DAS_FULL_CHAIN=true LUX_DAS_INDEX_DB=./assets.db
 cargo run --locked --release -p lux-das
 ```
 
-Wait for `GET /health` to show `local.ready: 2`. Fetch a proof from another terminal.
+Check `GET /health` for `local.ready` versus `local.trees`. **Backfill takes time and disk space.** While `coverage.partial` is true, lists include verified trees only. Empty results cannot establish absence. See [bulk import and disk limits](docs/specs/01a2906da9e97fb5-chain-discovery.md) or [index specific trees](docs/specs/01a29048e4db76f4-local-compressed.md#routes-and-coverage).
 
 ```bash
 curl -sS http://127.0.0.1:8891/ -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"getAssetProof","params":{"id":"4ktd3nUKp81sGdmTA6faw9TA21ZQawwwqMGmXEPkC6wD"}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"getAssetsByOwner","params":{"ownerAddress":"AXSV3Vm871L4MXTPc7efEZTdtf3GanejLELz1JFvZK4F","scope":"compressed"}}'
 ```
 
-- **Read** with `getAsset` or `getAssetBatch` (100 IDs, up to 16 compressed). Use `getAssetProof`, `getAssetProofBatch` or `verifyAssetProof` for current proofs.
-- **Discover** with `getAssetsByOwner`, `getAssetsByGroup` or `searchAssets`. Lists default to Core. Use `"scope":"compressed"` for local trees, up to 16 results per page. Coverage stops at the configured trees.
-- **Trust** the standard RPC for finalized state. Lux checks roots on every proof and local page. Local mode uses one SQLite file and makes no upstream DAS calls. Optional provider-backed discovery stays [separate](docs/specs/01a29048e4db76f4-local-compressed.md#routes-and-coverage).
+- **Read** Core, legacy Token Metadata and compressed NFTs with `getAsset` or `getAssetBatch`.
+- **Discover** with `getAssetsByOwner`, `getAssetsByGroup` or `searchAssets`. Lists default to Core. Use `"scope":"compressed"` for up to 16 local results per page.
+- **Verify** with `getAssetProof`, `getAssetProofBatch` or `verifyAssetProof`. Lux checks inclusion against finalized roots from your RPC.
 
 <details>
 <summary>Run DAS with Docker</summary>
 
-Use the RPC and trees above. Mount a persistent directory writable by the container user.
+Use the environment above. Mount a persistent directory writable by the container user.
 
 ```bash
 docker build -f Dockerfile.das -t lux-das .
-docker run --rm -e LUX_DAS_RPC -e LUX_DAS_TREES -e LUX_DAS_INDEX_DB=/index/assets.db \
+docker run --rm -e LUX_DAS_RPC -e LUX_DAS_FULL_CHAIN -e LUX_DAS_INDEX_DB=/index/assets.db \
   -v lux-index:/index -p 127.0.0.1:8891:8891 lux-das
 ```
 
@@ -69,6 +68,7 @@ docker run --rm -e LUX_DAS_RPC -e LUX_DAS_TREES -e LUX_DAS_INDEX_DB=/index/asset
 | Workload | Observed result | Reproduce |
 | --- | --- | --- |
 | RPC proxy, quorum 2, Apple M4 Max, Dec 14, 2026 | 42.93 ms cold and 0.168 ms warm median for base64 `getAccountInfo` | [`lux serve` benchmark](docs/stories/01a271dc5f8b7a05-benchmark-report.md) |
-| Local DAS, Linux x86-64, 1 CPU and 64 MiB limit, Dec 19, 2026 | 7.08 MiB peak replay RSS. Two proofs took 33 ms median across three rounds. | [Replay, query timings and rate limits](docs/stories/01a290491b6170ad-local-compressed-validation.md) |
+| Chain-wide discovery, Linux x86-64, 1 CPU and 64 MiB limit, Dec 19, 2026 | 9,407 active trees found. Partial backfill, 14.38 MiB peak RSS, 31.5 ms median for two proofs. | [Coverage and timings](docs/stories/01a2906da9e9752f-chain-discovery-validation.md) |
+| Selected trees, Linux x86-64, 1 CPU and 64 MiB limit, Dec 19, 2026 | 7.08 MiB peak replay RSS. Two proofs took 33 ms median across three rounds. | [Replay, query timings and rate limits](docs/stories/01a290491b6170ad-local-compressed-validation.md) |
 
 [Architecture](docs/specs/01a270f9d05b7bde-architecture-and-protocol.md) · [Local indexing](docs/specs/01a29048e4db76f4-local-compressed.md) · [DAS methods and errors](docs/specs/01a2901828627fab-mixed-das.md) · [Contributing](CONTRIBUTING.md)

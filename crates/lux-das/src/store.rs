@@ -19,8 +19,9 @@ impl From<rusqlite::Error> for Error {
 }
 
 pub struct Store {
-    db: Connection,
-    ids: BTreeMap<Pubkey, i64>,
+    pub(crate) db: Connection,
+    pub(crate) chain: Option<crate::catalog::Status>,
+    pub(crate) ids: BTreeMap<Pubkey, i64>,
     pub ready: BTreeMap<Pubkey, Commitment>,
     pub errors: BTreeSet<Pubkey>,
 }
@@ -133,6 +134,34 @@ fn apply(db: &Connection, t: i64, depth: usize, change: Change) -> Result<i64, E
     Ok(i64::from(current.is_some()) - i64::from(was_live))
 }
 
+fn stage(
+    db: &Connection,
+    t: i64,
+    depth: usize,
+    base: u64,
+    signature: Option<&str>,
+    changes: Vec<Change>,
+) -> Result<u64, Error> {
+    let mut count = 0;
+    let mut delta = 0;
+    for change in changes {
+        if change.seq <= base
+            || db
+                .prepare_cached("INSERT OR IGNORE INTO pending VALUES(?,?)")?
+                .execute(params![t, change.seq])?
+                == 0
+        {
+            continue;
+        }
+        delta += apply(db, t, depth, change)?;
+        count += 1;
+    }
+    db.prepare_cached(
+        "UPDATE tree SET cursor=coalesce(?,cursor),seen=seen+?,assets=assets+? WHERE t=?",
+    )?
+    .execute(params![signature, count, delta, t])?;
+    Ok(count)
+}
 pub struct Progress {
     pub base: u64,
     pub before: Option<String>,
@@ -143,6 +172,9 @@ pub struct Progress {
 impl Store {
     pub fn open(path: &str, trees: &[Pubkey]) -> Result<Self, Error> {
         let db = Connection::open(path)?;
+        if trees.is_empty() {
+            db.busy_timeout(std::time::Duration::from_millis(100))?;
+        }
         db.execute_batch("PRAGMA cache_size=-1024; PRAGMA temp_store=FILE; PRAGMA trusted_schema=OFF;
         CREATE TABLE IF NOT EXISTS tree(t INTEGER PRIMARY KEY, address TEXT UNIQUE, base INTEGER DEFAULT 0, cursor TEXT, seen INTEGER DEFAULT 0, assets INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS leaf(t INTEGER,pos INTEGER,seq INTEGER,id TEXT,owner TEXT,grp TEXT,asset TEXT,PRIMARY KEY(t,pos));
@@ -164,12 +196,16 @@ impl Store {
         }
         Ok(Self {
             db,
+            chain: None,
             ids,
             ready: BTreeMap::new(),
             errors: BTreeSet::new(),
         })
     }
     pub fn stats(&self) -> Result<Value, Error> {
+        if self.chain.is_some() {
+            return self.chain_stats();
+        }
         let mut assets = 0;
         let mut info = vec![];
         for tree in self.ids.keys() {
@@ -205,32 +241,28 @@ impl Store {
     ) -> Result<(), Error> {
         let t = self.ids[&c.tree];
         let tx = self.db.transaction()?;
-        let mut count = 0;
-        let mut delta = 0;
-        for change in changes {
-            if change.seq <= base
-                || tx.execute(
-                    "INSERT OR IGNORE INTO pending VALUES(?,?)",
-                    params![t, change.seq],
-                )? == 0
-            {
-                continue;
-            }
-            delta += apply(&tx, t, c.depth, change)?;
-            count += 1;
-        }
-        tx.execute(
-            "UPDATE tree SET cursor=?,seen=seen+?,assets=assets+? WHERE t=?",
-            params![signature, count, delta, t],
-        )?;
+        stage(&tx, t, c.depth, base, Some(signature), changes)?;
         tx.commit()?;
         Ok(())
+    }
+    pub fn import(&mut self, batch: Vec<(Commitment, Vec<Change>)>) -> Result<u64, Error> {
+        let tx = self.db.transaction()?;
+        let mut inserted = 0;
+        for (c, changes) in batch {
+            let t = *self.ids.get(&c.tree).ok_or(Error::Params)?;
+            let base = tx
+                .prepare_cached("SELECT base FROM tree WHERE t=?")?
+                .query_row([t], |r| r.get(0))?;
+            inserted += stage(&tx, t, c.depth, base, None, changes)?;
+        }
+        tx.commit()?;
+        Ok(inserted)
     }
     // A corrupt rebuilt root cannot be repaired by fetching the same cursor.
     // Invalidate only this tree's derived data. No archive or other tree is touched.
     pub fn invalidate(&mut self, tree: Pubkey) -> Result<(), Error> {
         let t = self.ids[&tree];
-        self.ready.remove(&tree);
+        self.unpublish(tree)?;
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM pending WHERE t=?", [t])?;
         tx.execute("DELETE FROM node WHERE t=?", [t])?;
@@ -258,6 +290,9 @@ impl Store {
             "UPDATE tree SET base=?,cursor=NULL,seen=0 WHERE t=?",
             params![seq, t],
         )?;
+        if self.chain.is_some() {
+            tx.execute("INSERT OR IGNORE INTO watched VALUES(?)", [t])?;
+        }
         tx.commit()?;
         self.ready.insert(c.tree, c);
         Ok(())
@@ -278,7 +313,13 @@ impl Store {
             )
             .optional()?;
         let Some((t, index, s)) = row else {
-            self.coverage()?;
+            if let Some(s) = &self.chain {
+                if s.failed || s.slots.contains(&0) || self.ids.len() != self.ready.len() {
+                    return Err(Error::Incomplete);
+                }
+            } else {
+                self.coverage()?;
+            }
             return Ok(None);
         };
         let a: Value = serde_json::from_str(&s).map_err(|_| Error::Storage)?;

@@ -12,6 +12,7 @@ Start with the [RPC proxy](../README.md#solana-rpc-proxy) or [DAS service](../RE
 
 | Document | Description |
 | --- | --- |
+| [Chain-wide discovery](./specs/01a2906da9e97fb5-chain-discovery.md) | Automatic tree scans, streaming import, disk budgets and partial results. |
 | [Local compressed index](./specs/01a29048e4db76f4-local-compressed.md) | Configure replay, local ownership and proof routes, readiness and recovery. |
 | [Mixed DAS reads](./specs/01a2901828627fab-mixed-das.md) | Defines mixed discovery, legacy ownership, compressed leaf verification and trust boundaries. |
 | [Core DAS queries](./specs/01a28ff1d5c573b0-core-das.md) | Defines the read-only asset service, account validation, limits and failure behavior. |
@@ -24,6 +25,7 @@ Start with the [RPC proxy](../README.md#solana-rpc-proxy) or [DAS service](../RE
 
 | Document | Description |
 | --- | --- |
+| [Chain discovery validation](./stories/01a2906da9e9752f-chain-discovery-validation.md) | Mainnet coverage, replay and memory measurements, research and limitations. |
 | [Local replay and proof measurements](./stories/01a290491b6170ad-local-compressed-validation.md) | Mainnet cold start and recovery, sparse storage measurements and source research. |
 | [Mixed DAS validation](./stories/01a290182862724b-mixed-das-validation.md) | Reproduces Bubblegum and Token Metadata checks, the root read budget and release measurements. |
 | [Core DAS validation](./stories/01a28ff1d5c57c38-core-das-validation.md) | Compares mainnet scans with paged reads, records memory measurements and explains why owner lookups rediscover keys. |

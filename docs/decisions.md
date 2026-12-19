@@ -76,3 +76,10 @@ For legacy assets, derive the Token Metadata PDA locally and fetch it alongside 
 A root alone cannot enumerate owners. [Local replay](specs/01a29048e4db76f4-local-compressed.md) uses standard finalized transaction history and a single embedded SQLite file. Keep the highest sequence per position and share sparse Merkle nodes across paths. Only expose results after active root agreement. Local requests never call an external DAS service. Operators who still need global discovery can keep the earlier API on a separate route.
 
 This choice puts a clear bound on the watched set. Cold start is sensitive to archive retention and RPC quotas. The [measurements](stories/01a290491b6170ad-local-compressed-validation.md) separate local storage and proof costs from backfill and live RPC time. Consider a dedicated archive stream if updates consistently outpace the reader.
+
+## 2026-12-19 — Separate chain-wide tree discovery from replay
+
+- **Decision** — Scan both compression programs for short headers, validate Bubblegum authorities and schedule per-tree history in one SQLite database. Accept a bounded offline stream of decoded transactions for faster backfill. Serve only root-verified trees and include coverage in each page.
+- **Evidence** — The [live census and replay](stories/01a2906da9e9752f-chain-discovery-validation.md) found orders of magnitude more historical changes than current trees. A root commits to a set of leaves but cannot enumerate owners.
+- **Cost** — Standard RPC supplies finality, account scans and any missing history. Scanning and replay have different resource needs. Queries check returned leaves, so an empty result never proves absence. Cached trees may change while a sweep is in progress.
+- **Revisit** — If either header response approaches the 8 MiB bound, partition scans. If public RPC replay cannot sustain the workload, use the [bulk import contract](specs/01a2906da9e97fb5-chain-discovery.md#optional-bulk-replay) with a complete decoded archive.

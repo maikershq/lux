@@ -14,7 +14,7 @@ struct Options {
     /// Standard Solana RPC supporting filtered getProgramAccounts.
     #[arg(long, env = "LUX_DAS_RPC", hide_env_values = true)]
     rpc: String,
-    /// Optional DAS endpoint. With --trees, this is available only under /compat.
+    /// Optional DAS endpoint. With local indexing, this is available only under /compat.
     #[arg(long, env = "LUX_DAS_WITNESS_RPC", hide_env_values = true)]
     witness_rpc: Option<String>,
     /// Comma-separated Bubblegum trees to index from standard RPC (maximum 16).
@@ -22,13 +22,29 @@ struct Options {
         long,
         env = "LUX_DAS_TREES",
         value_delimiter = ',',
+        group = "mode",
         requires = "index_db"
     )]
     trees: Vec<Pubkey>,
     /// Writable SQLite file for local compressed discovery and proofs.
-    #[arg(long, env = "LUX_DAS_INDEX_DB", requires = "trees")]
+    #[arg(long, env = "LUX_DAS_INDEX_DB", requires = "mode")]
     index_db: Option<String>,
-    /// Seconds between finalized tree checks when caught up.
+    /// Discover every current Bubblegum tree using finalized program account scans.
+    #[arg(
+        long,
+        env = "LUX_DAS_FULL_CHAIN",
+        group = "mode",
+        requires = "index_db",
+        conflicts_with = "trees"
+    )]
+    full_chain: bool,
+    /// Limit SQLite main file growth in MiB. Leave space for journals and temporary files.
+    #[arg(long, env = "LUX_DAS_MAX_MIB", requires = "full_chain")]
+    max_mib: Option<u64>,
+    /// Stage finalized RPC transactions from JSON Lines, then exit. Use - for stdin.
+    #[arg(long, requires = "full_chain")]
+    import_jsonl: Option<String>,
+    /// Seconds between tree checks or full program scans.
     #[arg(long, env = "LUX_DAS_SYNC_SECS", default_value_t = 60)]
     sync_secs: u64,
     /// Delay in milliseconds before each historical transaction request.
@@ -40,13 +56,39 @@ struct Options {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opts = Options::parse();
     let router = if let Some(path) = opts.index_db {
-        let local = lux_das::router_local(
-            &opts.rpc,
-            &path,
-            opts.trees,
-            Duration::from_secs(opts.sync_secs),
-            Duration::from_millis(opts.history_delay_ms),
-        )?;
+        let max = opts
+            .max_mib
+            .map(|n| n.checked_mul(1 << 20).ok_or("size limit overflow"))
+            .transpose()?;
+        if let Some(input) = opts.import_jsonl {
+            let reader: Box<dyn std::io::BufRead> = if input == "-" {
+                Box::new(std::io::stdin().lock())
+            } else {
+                Box::new(std::io::BufReader::new(std::fs::File::open(input)?))
+            };
+            println!(
+                "{}",
+                lux_das::import_chain(&opts.rpc, &path, max, reader).await?
+            );
+            return Ok(());
+        }
+        let local = if opts.full_chain {
+            lux_das::router_chain(
+                &opts.rpc,
+                &path,
+                Duration::from_secs(opts.sync_secs),
+                Duration::from_millis(opts.history_delay_ms),
+                max,
+            )?
+        } else {
+            lux_das::router_local(
+                &opts.rpc,
+                &path,
+                opts.trees,
+                Duration::from_secs(opts.sync_secs),
+                Duration::from_millis(opts.history_delay_ms),
+            )?
+        };
         if let Some(url) = opts.witness_rpc.as_deref() {
             local.nest(
                 "/compat",

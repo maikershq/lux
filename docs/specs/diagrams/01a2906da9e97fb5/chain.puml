@@ -1,0 +1,27 @@
+@startuml
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam roundcorner 8
+skinparam ArrowColor #335572
+skinparam rectangle {
+    BorderColor #27637A
+    BackgroundColor #EDF7FA
+}
+skinparam database {
+    BorderColor #B36C28
+    BackgroundColor #FFF6E5
+}
+rectangle "Finalized Solana RPC\nSPL and MPL compression" as rpc
+rectangle "Validate tree headers\nand Bubblegum authority" as census
+rectangle "Transaction history\nor offline JSON Lines" as input
+database "SQLite\nCursors, leaves and shared nodes" as db
+rectangle "All expected changes present?\nActive root and sequence match?" as check
+rectangle "Owner and collection pages\nRecheck returned proofs" as serve
+rpc -down-> census : 80-byte slices
+census -down-> input : schedule trees
+input -down-> db : deduplicate by tree and sequence
+db -down-> check : candidate tree
+check -right-> input : missing history
+check -down-> serve : verified trees only
+@enduml

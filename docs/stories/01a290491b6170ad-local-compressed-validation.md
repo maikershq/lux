@@ -38,9 +38,10 @@ The [four fixtures](../../crates/lux-das/tests/fixtures) use reduced standard RP
 
 Run `cargo test --locked -p lux-das --test replay`. The mock permits only `getSignaturesForAddress`, `getTransaction` and `getMultipleAccounts`. It checks paginated replay, nested calls, loaded keys, event corruption, missing sequences, stale roots, removal and restart. An unchanged restart performs zero historical transaction reads. Advancing one mint requires one transaction fetch. A corrupt root originally made replay stall at a completed cursor. The regression test now checks that a stable mismatched tree rebuilds on the next pass.
 
-On Linux x86-64, December 19, 2026, the read-only container had one CPU and 64 MiB with a writable data volume. The witness setting was absent. Use the [Docker quick start](../../README.md#lightweight-das-service) with the following additions before starting the process. Pass the delay variable into Docker with `-e LUX_DAS_HISTORY_DELAY_MS`.
+On Linux x86-64, December 19, 2026, the read-only container had one CPU and 64 MiB with a writable data volume. The witness setting was absent. Use the [Docker quick start](../../README.md#lightweight-das-service) with the following additions before starting the process. For this selected-tree measurement, replace `-e LUX_DAS_FULL_CHAIN` with `-e LUX_DAS_TREES -e LUX_DAS_HISTORY_DELAY_MS` in Docker.
 
 ```bash
+unset LUX_DAS_FULL_CHAIN LUX_DAS_MAX_MIB
 export LUX_DAS_TREES=FTG83dDUReFMssg3YJXzgg76Ei48HuQHRst2exqUD2na,29rBUjHBUcE5kFAs4Bn6tA6E6K3fpFoihNGqXdTveBfS,2PbXFeritApk3ASRAxTwJrKjERaXQKztz6i7JRtdAtpJ,H89eGxSxa9Cb15aLsa9cFJnNu74agTjvBD1jRXLg64RH
 export LUX_DAS_HISTORY_DELAY_MS=1500
 ```

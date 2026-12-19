@@ -1,4 +1,4 @@
-"""Check the four sample trees with no DAS endpoint. Usage: python3 bench_local.py [URL] [rounds]."""
+"""Check the sample leaves in either local mode with no DAS endpoint. Usage: python3 bench_local.py [URL] [rounds]."""
 import json
 import statistics
 import sys
@@ -41,7 +41,8 @@ def call(method, **params):
 
 print("UTC start", time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), flush=True)
 health = json.load(urllib.request.urlopen(URL.rstrip("/") + "/health", timeout=5))
-assert not health["witness"] and health["local"]["ready"] == 4, health
+assert not health["witness"] and health["local"]["ready"] >= 4, health
+print("initial coverage", health["local"], flush=True)
 for i in range(ROUNDS):
     ids = [V1, V2, MOVED, V1]
     assets = call("getAssetBatch", ids=ids)
@@ -52,7 +53,9 @@ for i in range(ROUNDS):
     assert call("verifyAssetProof", asset=assets[0], proof=paths[V1])["verified"]
     page = call("getAssetsByGroup", groupKey="collection", groupValue=COLLECTION,
                 scope="compressed", limit=4)
-    assert page["total"] == 4 and len(page["items"]) == 4 and page["discovery"] == "local"
+    assert page["total"] >= 4 and len(page["items"]) == 4 and page["discovery"] == "local"
+    if health["local"].get("mode") == "full-chain":
+        assert page["coverage"]["mode"] == "full-chain" and page["coverage"]["trees"] >= 4
     hits = call("searchAssets", ownerAddress=OWNER, compressed=True,
                 grouping=["collection", COLLECTION])
     assert any(item["id"] == V1 for item in hits["items"])

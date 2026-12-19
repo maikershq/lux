@@ -17,7 +17,17 @@ Build a current-state index for operator-selected Bubblegum V1 and V2 trees usin
 
 ## Routes and coverage
 
-Use the [quick start](../../README.md#lightweight-das-service). Supply one to sixteen distinct public tree addresses, separated by commas in `LUX_DAS_TREES`, and a writable file path in `LUX_DAS_INDEX_DB`. A tree address identifies a compression account. A collection can span trees and a tree can contain multiple collections. Use the original mint records or operator inventory to enumerate the trees. The public examples exercise four real histories, not a network-wide index.
+For [chain-wide discovery](01a2906da9e97fb5-chain-discovery.md), follow the [quick start](../../README.md#lightweight-das-service). For selected trees, unset `LUX_DAS_FULL_CHAIN` and supply one to sixteen distinct public tree addresses plus a writable index path.
+
+```bash
+unset LUX_DAS_FULL_CHAIN LUX_DAS_MAX_MIB
+export LUX_DAS_RPC=https://api.mainnet-beta.solana.com
+export LUX_DAS_TREES=FTG83dDUReFMssg3YJXzgg76Ei48HuQHRst2exqUD2na,29rBUjHBUcE5kFAs4Bn6tA6E6K3fpFoihNGqXdTveBfS
+export LUX_DAS_INDEX_DB=./assets.db
+cargo run --locked --release -p lux-das
+```
+
+In Docker pass `-e LUX_DAS_TREES` in place of `-e LUX_DAS_FULL_CHAIN`. A tree address identifies a compression account. A collection can span trees and a tree can contain multiple collections. Use the original mint records or operator inventory to enumerate the trees. The public examples exercise four real histories, not a network-wide index.
 
 | Configuration | Root JSON-RPC endpoint | Other routes |
 | --- | --- | --- |

@@ -261,6 +261,15 @@ pub async fn anchor(source: &Source, paths: &[Path]) -> Result<u64, Error> {
 }
 
 pub async fn check(source: &Source, paths: &[Commitment]) -> Result<u64, Error> {
+    check_at(source, paths, 0, None).await
+}
+
+pub async fn check_at(
+    source: &Source,
+    paths: &[Commitment],
+    floor: u64,
+    expected: Option<&BTreeMap<Pubkey, u64>>,
+) -> Result<u64, Error> {
     let mut trees = BTreeMap::new();
     for path in paths {
         let first = trees.entry(path.tree).or_insert(path);
@@ -272,10 +281,17 @@ pub async fn check(source: &Source, paths: &[Commitment]) -> Result<u64, Error> 
         return Err(Error::TooLarge);
     }
     let keys = trees.keys().copied().collect::<Vec<_>>();
-    let (headers, start) = source.accounts(&keys, 0, 0, HEADER).await?;
+    let (headers, start) = source.accounts(&keys, floor, 0, HEADER).await?;
     let mut groups = BTreeMap::<usize, Vec<Pubkey>>::new();
     for (tree, h) in keys.iter().zip(&headers) {
-        let offset = trees[tree].offset(h.as_ref().ok_or(Error::Proof)?)?;
+        let header = h.as_ref().ok_or(Error::Proof)?;
+        let offset = trees[tree].offset(header)?;
+        if let Some(seq) = expected {
+            let bytes = header.bytes(HEADER)?;
+            if seq.get(tree) != Some(&u64::from_le_bytes(bytes[56..64].try_into().unwrap())) {
+                return Err(Error::Changed);
+            }
+        }
         groups.entry(offset).or_default().push(*tree);
     }
     let mut floor = start;

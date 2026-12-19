@@ -1,7 +1,9 @@
 //! A read-only, on-demand subset of DAS for Core, Token Metadata and Bubblegum.
+mod catalog;
 mod collection;
 mod core;
 mod events;
+mod import;
 mod index;
 mod legacy;
 mod local;
@@ -102,6 +104,41 @@ pub fn router_local(
     let index =
         local::Local::new(path, trees, delay).map_err(|_| "invalid trees or index database")?;
     build(rpc, None, Some(index), interval)
+}
+
+/// Discover both compression programs and schedule local replay.
+pub fn router_chain(
+    rpc: &str,
+    path: &str,
+    interval: Duration,
+    delay: Duration,
+    max_bytes: Option<u64>,
+) -> Result<Router, &'static str> {
+    if interval.is_zero() {
+        return Err("sync interval cannot be zero");
+    }
+    let local = local::Local::chain(path, delay, max_bytes)
+        .map_err(|_| "invalid index database or size limit")?;
+    build(rpc, None, Some(local), interval)
+}
+
+/// Offline mode requires exclusive access to the index. Imported events stay unpublished.
+pub async fn import_chain(
+    rpc: &str,
+    path: &str,
+    max_bytes: Option<u64>,
+    input: impl std::io::BufRead,
+) -> Result<Value, &'static str> {
+    let source = Source::new(rpc)?;
+    let run = async {
+        let snap = catalog::Census::read(&source, [0, 0]).await?;
+        let mut db = store::Store::full(path, max_bytes)?;
+        db.reconcile(&snap)?;
+        let mut summary = import::load(input, &snap.entries, &mut db)?;
+        summary["catalog"] = db.chain_stats()?;
+        Ok::<_, Error>(summary)
+    };
+    run.await.map_err(|e| e.details().1)
 }
 
 fn build(
