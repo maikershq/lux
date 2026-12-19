@@ -70,3 +70,9 @@ The [DAS service](specs/01a28ff1d5c573b0-core-das.md) runs separately from the t
 [Mixed DAS](specs/01a2901828627fab-mixed-das.md) keeps the existing Core discovery default. A caller or an optional DAS service supplies compressed witnesses. Check each full path and read each distinct active root once per request. Reread the header to detect movement. A proof service can withhold data, and the state RPC can misreport finalized state. Keep those trust decisions explicit. Owners and collections need positive evidence. An indexer's label alone is insufficient.
 
 For legacy assets, derive the Token Metadata PDA locally and fetch it alongside the mint and holder account in a single finalized bank. This avoids trusting an indexer's balances and makes the extra witness optional. Revisit selective event ingestion if independent enumeration, historical proofs, or busy trees make the [measured design](stories/01a290182862724b-mixed-das-validation.md) unsuitable.
+
+## 2026-12-19 · Store compressed state for selected trees
+
+A root alone cannot enumerate owners. [Local replay](specs/01a29048e4db76f4-local-compressed.md) uses standard finalized transaction history and a single embedded SQLite file. Keep the highest sequence per position and share sparse Merkle nodes across paths. Only expose results after active root agreement. Local requests never call an external DAS service. Operators who still need global discovery can keep the earlier API on a separate route.
+
+This choice puts a clear bound on the watched set. Cold start is sensitive to archive retention and RPC quotas. The [measurements](stories/01a290491b6170ad-local-compressed-validation.md) separate local storage and proof costs from backfill and live RPC time. Consider a dedicated archive stream if updates consistently outpace the reader.

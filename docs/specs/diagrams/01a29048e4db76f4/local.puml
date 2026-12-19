@@ -1,0 +1,20 @@
+@startuml
+skinparam backgroundColor white
+skinparam shadowing false
+start
+:Read finalized tree sequence;
+if (Missing changes?) then (yes)
+  :Page signatures and read transactions;
+  :Pair Bubblegum and compression events;
+  :Commit newest leaves, sparse nodes and cursor;
+else (no)
+  :Reuse local checkpoint;
+endif
+if (All sequences and active root match?) then (yes)
+  :Enable owner and collection queries;
+  :Build paths and recheck root on read;
+else (no)
+  :Withhold results and retry;
+endif
+stop
+@enduml

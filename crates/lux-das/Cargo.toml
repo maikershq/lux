@@ -16,3 +16,5 @@ serde_json.workspace = true
 tokio.workspace = true
 sha3 = "0.10.9"
 solana-address = { version = "2.5.0", features = ["curve25519"] }
+bs58.workspace = true
+rusqlite = { version = "0.37", features = ["bundled"] }

@@ -7,11 +7,11 @@ use sha3::{Digest, Keccak256};
 
 use crate::{Error, core::Account, key, pda, source::Source};
 
-const BUBBLEGUM: &str = "BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY";
-const SPL: &str = "cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK";
-const MPL: &str = "mcmt6YrQEMKw8Mw43FmpRLmf7BqRnFMKmAcbxE3xkAW";
-const HEADER: usize = 80;
-const MAX_TREES: usize = 16;
+pub const BUBBLEGUM: &str = "BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY";
+pub const SPL: &str = "cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK";
+pub const MPL: &str = "mcmt6YrQEMKw8Mw43FmpRLmf7BqRnFMKmAcbxE3xkAW";
+pub const HEADER: usize = 80;
+pub const MAX_TREES: usize = 16;
 
 pub(super) fn hash(parts: &[&[u8]]) -> Pubkey {
     let mut h = Keccak256::new();
@@ -166,6 +166,54 @@ impl Path {
         })
     }
 
+    pub fn verified(mut self, slot: u64) -> Value {
+        self.asset["verification"] = json!({"slot":slot,"activeRoot":self.root,"scope":"leaf"});
+        self.asset
+    }
+
+    pub fn commitment(&self) -> Commitment {
+        Commitment {
+            tree: self.tree,
+            root: self.root,
+            depth: self.depth,
+            version: self.version,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Commitment {
+    pub tree: Pubkey,
+    pub root: Pubkey,
+    pub depth: usize,
+    pub version: u8,
+}
+
+impl Commitment {
+    pub fn from_header(tree: Pubkey, header: &Account) -> Result<(Self, u64), Error> {
+        let b = header.bytes(HEADER)?;
+        if b.len() != HEADER {
+            return Err(Error::Proof);
+        }
+        let depth = u32::from_le_bytes(b[6..10].try_into().unwrap()) as usize;
+        if !(1..=30).contains(&depth) {
+            return Err(Error::Proof);
+        }
+        let version = match header.owner.as_str() {
+            SPL => 1,
+            MPL => 2,
+            _ => return Err(Error::Proof),
+        };
+        let c = Self {
+            tree,
+            root: Pubkey([0; 32]),
+            depth,
+            version,
+        };
+        c.offset(header)?;
+        Ok((c, u64::from_le_bytes(b[56..64].try_into().unwrap())))
+    }
+
     fn program(&self) -> &'static str {
         if self.version == 1 { SPL } else { MPL }
     }
@@ -205,6 +253,14 @@ impl Path {
 /// Read the active root only. Bracket offset-dependent reads with identical finalized
 /// headers so a rotated ring entry (including wraparound) cannot validate a stale leaf.
 pub async fn anchor(source: &Source, paths: &[Path]) -> Result<u64, Error> {
+    check(
+        source,
+        &paths.iter().map(Path::commitment).collect::<Vec<_>>(),
+    )
+    .await
+}
+
+pub async fn check(source: &Source, paths: &[Commitment]) -> Result<u64, Error> {
     let mut trees = BTreeMap::new();
     for path in paths {
         let first = trees.entry(path.tree).or_insert(path);

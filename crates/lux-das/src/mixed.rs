@@ -61,8 +61,17 @@ impl Service {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let hints = self.hints(&unique).await?;
-        let (paths, _) = self.paths(&unique, &hints).await?;
+        let paths = if let Some(local) = &self.local {
+            let paths = unique
+                .iter()
+                .map(|&id| local.path(id)?.ok_or(Error::Unsupported))
+                .collect::<Result<Vec<_>, _>>()?;
+            proof::anchor(&self.source, &paths).await?;
+            paths
+        } else {
+            let hints = self.hints(&unique).await?;
+            self.paths(&unique, &hints).await?.0
+        };
         if !batch {
             return Ok(paths.into_iter().next().ok_or(Error::Params)?.proof);
         }
@@ -93,13 +102,13 @@ impl Service {
         let mut mints = BTreeMap::new();
         for (id, account) in unique.into_iter().zip(accounts) {
             let Some(a) = account else {
-                if self.witness.is_some() {
+                if self.witness.is_some() || self.local.is_some() {
                     missing.push(id)
                 }
                 continue;
             };
             // Lamports sent to the asset PDA do not destroy its compressed leaf.
-            if self.witness.is_some()
+            if (self.witness.is_some() || self.local.is_some())
                 && a.owner == "11111111111111111111111111111111"
                 && a.space == Some(0)
             {
@@ -108,6 +117,25 @@ impl Service {
                 mints.insert(id, program);
             } else if let Some(record) = core::decode(id, Some(a))? {
                 out.insert(id, record.json());
+            }
+        }
+        if let Some(local) = &self.local {
+            let mut ids = Vec::new();
+            let mut paths = Vec::new();
+            for id in missing.drain(..) {
+                if let Some(p) = local.path(id)? {
+                    if paths.len() >= LIMIT {
+                        return Err(Error::TooLarge);
+                    }
+                    ids.push(id);
+                    paths.push(p);
+                }
+            }
+            if !paths.is_empty() {
+                let slot = proof::anchor(&self.source, &paths).await?;
+                for (id, p) in ids.into_iter().zip(paths) {
+                    out.insert(id, p.verified(slot));
+                }
             }
         }
         let mut wanted = missing;
@@ -150,10 +178,8 @@ impl Service {
         let missing = compressed.keys().copied().collect::<Vec<_>>();
         if !missing.is_empty() {
             let (paths, slot) = self.paths(&missing, &compressed).await?;
-            for (id, mut path) in missing.into_iter().zip(paths) {
-                path.asset["verification"] =
-                    json!({"slot":slot,"activeRoot":path.root,"scope":"leaf"});
-                out.insert(id, path.asset);
+            for (id, path) in missing.into_iter().zip(paths) {
+                out.insert(id, path.verified(slot));
             }
         }
         Ok(ids

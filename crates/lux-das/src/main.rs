@@ -1,4 +1,5 @@
-use std::net::SocketAddr;
+use lux_wire::types::Pubkey;
+use std::{net::SocketAddr, time::Duration};
 
 use clap::Parser;
 
@@ -13,15 +14,50 @@ struct Options {
     /// Standard Solana RPC supporting filtered getProgramAccounts.
     #[arg(long, env = "LUX_DAS_RPC", hide_env_values = true)]
     rpc: String,
-    /// Optional DAS endpoint for untrusted discovery and compressed witnesses.
+    /// Optional DAS endpoint. With --trees, this is available only under /compat.
     #[arg(long, env = "LUX_DAS_WITNESS_RPC", hide_env_values = true)]
     witness_rpc: Option<String>,
+    /// Comma-separated Bubblegum trees to index from standard RPC (maximum 16).
+    #[arg(
+        long,
+        env = "LUX_DAS_TREES",
+        value_delimiter = ',',
+        requires = "index_db"
+    )]
+    trees: Vec<Pubkey>,
+    /// Writable SQLite file for local compressed discovery and proofs.
+    #[arg(long, env = "LUX_DAS_INDEX_DB", requires = "trees")]
+    index_db: Option<String>,
+    /// Seconds between finalized tree checks when caught up.
+    #[arg(long, env = "LUX_DAS_SYNC_SECS", default_value_t = 60)]
+    sync_secs: u64,
+    /// Delay in milliseconds before each historical transaction request.
+    #[arg(long, env = "LUX_DAS_HISTORY_DELAY_MS", default_value_t = 1200)]
+    history_delay_ms: u64,
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opts = Options::parse();
-    let router = lux_das::router_with_witness(&opts.rpc, opts.witness_rpc.as_deref())?;
+    let router = if let Some(path) = opts.index_db {
+        let local = lux_das::router_local(
+            &opts.rpc,
+            &path,
+            opts.trees,
+            Duration::from_secs(opts.sync_secs),
+            Duration::from_millis(opts.history_delay_ms),
+        )?;
+        if let Some(url) = opts.witness_rpc.as_deref() {
+            local.nest(
+                "/compat",
+                lux_das::router_with_witness(&opts.rpc, Some(url))?,
+            )
+        } else {
+            local
+        }
+    } else {
+        lux_das::router_with_witness(&opts.rpc, opts.witness_rpc.as_deref())?
+    };
     let socket = tokio::net::TcpListener::bind(opts.bind).await?;
     axum::serve(socket, router).await?;
     Ok(())

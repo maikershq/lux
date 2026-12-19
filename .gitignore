@@ -6,3 +6,8 @@
 scratch/
 *.log
 test-ledger/
+
+# Local compressed asset index and SQLite journals
+*.db
+*.db-*
+*.sqlite*

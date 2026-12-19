@@ -12,6 +12,7 @@ Start with the [RPC proxy](../README.md#solana-rpc-proxy) or [DAS service](../RE
 
 | Document | Description |
 | --- | --- |
+| [Local compressed index](./specs/01a29048e4db76f4-local-compressed.md) | Configure replay, local ownership and proof routes, readiness and recovery. |
 | [Mixed DAS reads](./specs/01a2901828627fab-mixed-das.md) | Defines mixed discovery, legacy ownership, compressed leaf verification and trust boundaries. |
 | [Core DAS queries](./specs/01a28ff1d5c573b0-core-das.md) | Defines the read-only asset service, account validation, limits and failure behavior. |
 | [Architecture and protocol spec](./specs/01a270f9d05b7bde-architecture-and-protocol.md) | Defines workspace crate boundaries, Solana 2026 wire formats (Gossip CRDS, Repair/Merkle Shreds, TPU QUIC mTLS), read-optimization pipeline, acceptance criteria, and test plan. |
@@ -23,6 +24,7 @@ Start with the [RPC proxy](../README.md#solana-rpc-proxy) or [DAS service](../RE
 
 | Document | Description |
 | --- | --- |
+| [Local replay and proof measurements](./stories/01a290491b6170ad-local-compressed-validation.md) | Mainnet cold start and recovery, sparse storage measurements and source research. |
 | [Mixed DAS validation](./stories/01a290182862724b-mixed-das-validation.md) | Reproduces Bubblegum and Token Metadata checks, the root read budget and release measurements. |
 | [Core DAS validation](./stories/01a28ff1d5c57c38-core-das-validation.md) | Compares mainnet scans with paged reads, records memory measurements and explains why owner lookups rediscover keys. |
 | [Bootstrap and live validation](./stories/01a270f9d05d7216-bootstrap-and-live-validation.md) | Live `solana-test-validator 3.0.15` and Mainnet-Beta validation report, measured footprint and latency benchmarks, protocol bugs caught, and known limits. |

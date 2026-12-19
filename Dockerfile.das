@@ -8,7 +8,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --locked --release -p lux-das && cp target/release/lux-das /lux-das
 
 FROM alpine:3.23
-RUN apk add --no-cache ca-certificates && adduser -D -H -u 10001 das
+RUN apk add --no-cache ca-certificates && adduser -D -H -u 10001 das && mkdir /index && chown das /index
 COPY --from=builder /lux-das /usr/local/bin/lux-das
 USER das
 EXPOSE 8891

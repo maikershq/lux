@@ -1,12 +1,18 @@
 //! A read-only, on-demand subset of DAS for Core, Token Metadata and Bubblegum.
 mod collection;
 mod core;
+mod events;
 mod index;
 mod legacy;
+mod local;
 mod metadata;
+mod mint;
 mod mixed;
 mod proof;
+#[cfg(test)]
+mod scale;
 mod source;
+mod store;
 
 use std::{sync::Arc, time::Duration};
 
@@ -30,6 +36,8 @@ struct Filter {
 
 #[derive(Debug)]
 enum Error {
+    Incomplete,
+    Storage,
     Proof,
     Witness,
     Invalid,
@@ -47,6 +55,8 @@ enum Error {
 impl Error {
     fn details(&self) -> (i64, &'static str) {
         match self {
+            Self::Incomplete => (-32008, "local tree history incomplete or unavailable"),
+            Self::Storage => (-32009, "local tree storage error"),
             Self::Proof => (-32006, "invalid or stale asset proof"),
             Self::Witness => (-32007, "DAS witness endpoint required"),
             Self::Invalid => (-32600, "invalid JSON-RPC request"),
@@ -65,6 +75,7 @@ impl Error {
 
 struct Service {
     source: Source,
+    local: Option<local::Local>,
     witness: Option<Source>,
     index: Index,
     permits: Semaphore,
@@ -75,12 +86,40 @@ pub fn router(rpc: &str) -> Result<Router, &'static str> {
 }
 
 pub fn router_with_witness(rpc: &str, witness: Option<&str>) -> Result<Router, &'static str> {
+    build(rpc, witness, None, Duration::ZERO)
+}
+
+pub fn router_local(
+    rpc: &str,
+    path: &str,
+    trees: Vec<Pubkey>,
+    interval: Duration,
+    delay: Duration,
+) -> Result<Router, &'static str> {
+    if interval.is_zero() {
+        return Err("sync interval cannot be zero");
+    }
+    let index =
+        local::Local::new(path, trees, delay).map_err(|_| "invalid trees or index database")?;
+    build(rpc, None, Some(index), interval)
+}
+
+fn build(
+    rpc: &str,
+    witness: Option<&str>,
+    local: Option<local::Local>,
+    interval: Duration,
+) -> Result<Router, &'static str> {
     let state = Arc::new(Service {
+        local,
         source: Source::new(rpc)?,
         witness: witness.map(Source::new).transpose()?,
         index: Index::default(),
         permits: Semaphore::new(4),
     });
+    if state.local.is_some() {
+        local::Local::start(&state, interval)
+    }
     Ok(Router::new()
         .route("/", post(handle))
         .route("/health", get(health))
@@ -91,7 +130,7 @@ pub fn router_with_witness(rpc: &str, witness: Option<&str>) -> Result<Router, &
 async fn health(State(s): State<Arc<Service>>) -> Json<Value> {
     Json(
         json!({"status":"ok","scope":["MplCoreAsset","MplCoreCollection","TokenMetadata","BubblegumV1","BubblegumV2"],"witness":s.witness.is_some(),
-        "cache":s.index.stats().await}),
+        "local":s.local.as_ref().map(|l|l.stats().unwrap_or_else(|_|json!({"error":"storage"}))),"cache":s.index.stats().await}),
     )
 }
 
@@ -244,12 +283,28 @@ impl Service {
         let page = number("page", 1, u32::MAX)?;
         if params
             .get("scope")
-            .is_some_and(|s| s != "all" && s != "core")
+            .is_some_and(|s| s != "all" && s != "core" && s != "compressed")
             || params
                 .get("compressed")
                 .is_some_and(|v| !v.is_boolean() || params["scope"] == "core")
         {
             return Err(Error::Params);
+        }
+        if params["scope"] == "compressed"
+            || (params["compressed"] == true
+                && params.get("scope").is_none()
+                && self.local.is_some())
+        {
+            if params["compressed"] == false {
+                return Err(Error::Params);
+            }
+            let limit = number("limit", 10, mixed::LIMIT as u32)?;
+            return self
+                .local
+                .as_ref()
+                .ok_or(Error::Incomplete)?
+                .page(&self.source, filter, page, limit)
+                .await;
         }
         if params["scope"] == "all" || params.get("compressed").is_some() {
             let limit = number("limit", 10, mixed::LIMIT as u32)?;
