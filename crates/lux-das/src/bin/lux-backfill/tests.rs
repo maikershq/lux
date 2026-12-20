@@ -134,6 +134,32 @@ fn rejects_excess_detached_frames_before_staging() {
 }
 
 #[test]
+fn accepts_large_epoch_rewards_frame_block_over_8mib() {
+    // Pre-SIMD-0118 epoch boundary blocks carry 22-54 MiB of staking rewards in kind=6 frames.
+    let mut slot = Vec::new();
+    let payload_len = 1 << 20;
+    for i in 0..10u8 {
+        let mut body = Vec::with_capacity(16 + payload_len);
+        body.extend([0x85, 6, 0xf6, 0xf6, 0xf6, 0x5a]);
+        body.extend((payload_len as u32).to_be_bytes());
+        body.resize(body.len() + payload_len, i);
+        let mut sec = Vec::new();
+        let mut n = 36 + body.len();
+        while n >= 0x80 {
+            sec.push((n as u8 & 0x7f) | 0x80);
+            n >>= 7;
+        }
+        sec.push(n as u8);
+        sec.extend([1, 0x71, 0x12, 32]);
+        sec.extend(Sha256::digest(&body));
+        sec.extend(body);
+        slot.extend(sec);
+    }
+    slot.extend(section(&[0x85, 2, 18, 0x80, 0x80, 0x80]));
+    assert_eq!(jetstreamer::decode(18, &slot, &mut Vec::new()).unwrap(), 0);
+}
+
+#[test]
 fn selects_only_confirmed_slots_and_rejects_a_missing_record() {
     let mut records = vec![0; 4 * 12];
     for i in [0, 1, 3] {

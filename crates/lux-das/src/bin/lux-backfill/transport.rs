@@ -123,7 +123,7 @@ impl Reader {
 
     pub async fn read(&self, epoch: u64, index: bool, start: u64, n: usize) -> Result<Vec<u8>> {
         self.check()?;
-        if !(1..=32 * 1024 * 1024).contains(&n) {
+        if !(1..=96 * 1024 * 1024).contains(&n) {
             return Err(Error::other("oversize archive request"));
         }
         let suffix = if index { "-slot-ranges.raw" } else { ".car" };

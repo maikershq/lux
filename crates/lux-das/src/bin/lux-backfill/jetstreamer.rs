@@ -268,7 +268,7 @@ pub fn decode(slot: u64, bytes: &[u8], jsonl: &mut Vec<u8>) -> Result<u64> {
                 let frame = r.frame_tail(n)?;
                 links += frame.next.len();
                 frame_bytes += frame.data.len();
-                check(frames.len() < 4096 && links <= 8192 && frame_bytes <= 8 * 1024 * 1024)?;
+                check(frames.len() < 4096 && links <= 8192 && frame_bytes <= 96 * 1024 * 1024)?;
                 frames.insert(cid, frame);
             }
             _ => return Err(bad()),

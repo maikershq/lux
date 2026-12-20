@@ -11,7 +11,7 @@ use tokio::{sync::Semaphore, task::JoinHandle};
 use crate::{jetstreamer, transport::Reader};
 
 const SOFT_BYTES: u64 = 8 << 20;
-const MAX_SLOT: u32 = 32 << 20;
+const MAX_SLOT: u32 = 96 << 20;
 
 #[derive(Clone)]
 pub struct Batch {
