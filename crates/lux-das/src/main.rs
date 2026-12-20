@@ -47,6 +47,9 @@ struct Options {
     /// Seconds between tree checks or full program scans.
     #[arg(long, env = "LUX_DAS_SYNC_SECS", default_value_t = 60)]
     sync_secs: u64,
+    /// Maximum number of transactions in one chain backfill request (1 to 8).
+    #[arg(long, env = "LUX_DAS_HISTORY_BATCH", requires = "full_chain")]
+    history_batch: Option<usize>,
     /// Delay in milliseconds before each historical transaction request.
     #[arg(long, env = "LUX_DAS_HISTORY_DELAY_MS", default_value_t = 1200)]
     history_delay_ms: u64,
@@ -73,12 +76,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         let local = if opts.full_chain {
-            lux_das::router_chain(
+            lux_das::router_chain_batched(
                 &opts.rpc,
                 &path,
                 Duration::from_secs(opts.sync_secs),
                 Duration::from_millis(opts.history_delay_ms),
                 max,
+                opts.history_batch.unwrap_or(1),
             )?
         } else {
             lux_das::router_local(

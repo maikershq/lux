@@ -1,0 +1,27 @@
+@startuml
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam roundcorner 8
+skinparam ArrowColor #335572
+skinparam rectangle {
+    BorderColor #27637A
+    BackgroundColor #EDF7FA
+}
+skinparam database {
+    BorderColor #B36C28
+    BackgroundColor #FFF6E7
+}
+rectangle "Finalized transactions\nRPC batches or JSON Lines" as history
+rectangle "Check calls and leaf events\nDeduplicate sequences" as decode
+database "SQLite\nLatest leaf per position\nPending sequence ranges" as leaf
+rectangle "Rebuild 16-leaf blocks\nWrite shared ancestors once" as root
+rectangle "All sequences present\nand active root matches?" as check
+rectangle "Serve assets and proofs\nRebuild lower siblings on demand" as serve
+history -down-> decode
+decode -down-> leaf
+leaf -down-> root
+root -down-> check
+check -down-> serve : Yes
+check -right-> history : No, retry
+@enduml

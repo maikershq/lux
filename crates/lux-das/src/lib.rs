@@ -1,8 +1,11 @@
 //! A read-only, on-demand subset of DAS for Core, Token Metadata and Bubblegum.
 mod catalog;
 mod collection;
+#[cfg(test)]
+mod compact_tests;
 mod core;
 mod events;
+mod history;
 mod import;
 mod index;
 mod legacy;
@@ -10,11 +13,15 @@ mod local;
 mod metadata;
 mod mint;
 mod mixed;
+mod packed;
 mod proof;
+mod record;
+mod replay_page;
 #[cfg(test)]
 mod scale;
 mod source;
 mod store;
+mod tiles;
 
 use std::{sync::Arc, time::Duration};
 
@@ -114,10 +121,25 @@ pub fn router_chain(
     delay: Duration,
     max_bytes: Option<u64>,
 ) -> Result<Router, &'static str> {
+    router_chain_batched(rpc, path, interval, delay, max_bytes, 1)
+}
+
+/// Enable up to eight archival transactions per request. A rejected batch switches to singles.
+pub fn router_chain_batched(
+    rpc: &str,
+    path: &str,
+    interval: Duration,
+    delay: Duration,
+    max_bytes: Option<u64>,
+    batch: usize,
+) -> Result<Router, &'static str> {
+    if !(1..=8).contains(&batch) {
+        return Err("history batch must be between 1 and 8");
+    }
     if interval.is_zero() {
         return Err("sync interval cannot be zero");
     }
-    let local = local::Local::chain(path, delay, max_bytes)
+    let local = local::Local::chain(path, delay, max_bytes, batch)
         .map_err(|_| "invalid index database or size limit")?;
     build(rpc, None, Some(local), interval)
 }

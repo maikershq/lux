@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use crate::{
     Error, Filter,
     events::Change,
-    proof::{Commitment, Path, hash},
+    proof::{Commitment, Path},
+    record, tiles,
 };
 
 impl From<rusqlite::Error> for Error {
@@ -26,136 +27,58 @@ pub struct Store {
     pub errors: BTreeSet<Pubkey>,
 }
 
-fn empty(level: usize) -> Pubkey {
-    static ZERO: std::sync::OnceLock<[Pubkey; 31]> = std::sync::OnceLock::new();
-    ZERO.get_or_init(|| {
-        let mut a = [Pubkey([0; 32]); 31];
-        for i in 1..a.len() {
-            let p = a[i - 1];
-            a[i] = hash(&[&p.0, &p.0]);
-        }
-        a
-    })[level]
-}
-
-fn node(db: &Connection, t: i64, k: u32, level: usize) -> Result<Pubkey, Error> {
-    let value = db
-        .prepare_cached("SELECT v FROM node WHERE t=? AND k=?")?
-        .query_row(params![t, k], |r| r.get::<_, [u8; 32]>(0))
+// A row represents [lo,seq]. A NULL lower endpoint is an old singleton.
+// The primary key locates the next range even when history arrives out of order.
+fn claim(db: &Connection, t: i64, n: u64) -> Result<bool, Error> {
+    let upper = db
+        .prepare_cached(
+            "SELECT coalesce(lo,seq),seq FROM pending WHERE t=? AND seq>=? ORDER BY seq LIMIT 1",
+        )?
+        .query_row(params![t, n], |r| {
+            Ok((r.get::<_, u64>(0)?, r.get::<_, u64>(1)?))
+        })
         .optional()?;
-    Ok(value.map(Pubkey).unwrap_or_else(|| empty(level)))
-}
-
-fn update(db: &Connection, t: i64, depth: usize, index: u32, mut v: Pubkey) -> Result<(), Error> {
-    let mut k = (1u32 << depth) + index;
-    for level in 0..=depth {
-        if v == empty(level) {
-            db.prepare_cached("DELETE FROM node WHERE t=? AND k=?")?
-                .execute(params![t, k])?;
-        } else {
-            db.prepare_cached("INSERT OR REPLACE INTO node VALUES(?,?,?)")?
-                .execute(params![t, k, v.0])?;
-        }
-        if k == 1 {
-            break;
-        }
-        let sibling = node(db, t, k ^ 1, level)?;
-        v = if k & 1 == 0 {
-            hash(&[&v.0, &sibling.0])
-        } else {
-            hash(&[&sibling.0, &v.0])
-        };
-        k >>= 1;
+    if upper.is_some_and(|(lo, _)| lo <= n) {
+        return Ok(false);
     }
-    Ok(())
-}
-
-fn carry_metadata(dst: &mut Value, src: &Value) {
-    if dst["compression"]["data_hash"] != src["compression"]["data_hash"] {
-        return;
-    }
-    if dst["content"]["json_uri"].is_null() && !src["content"]["json_uri"].is_null() {
-        for name in ["content", "creators", "royalty", "mutable", "supply"] {
-            if let Some(value) = src.get(name) {
-                dst[name] = value.clone()
-            }
-        }
-    }
-    if dst["grouping"][0].is_null()
-        && !src["grouping"][0].is_null()
-        && dst["compression"]["collection_hash"] == src["compression"]["collection_hash"]
-    {
-        dst["grouping"] = src["grouping"].clone();
-    }
-}
-
-fn apply(db: &Connection, t: i64, depth: usize, change: Change) -> Result<i64, Error> {
-    let Change {
-        seq,
-        index,
-        hash,
-        asset,
-    } = change;
-    let prev = db
-        .query_row(
-            "SELECT seq,asset FROM leaf WHERE t=? AND pos=?",
-            params![t, index],
-            |r| Ok((r.get::<_, u64>(0)?, r.get::<_, Option<String>>(1)?)),
-        )
-        .optional()?;
-    let (old_seq, old) = prev.unwrap_or_default();
-    let old = old
-        .map(|s| serde_json::from_str::<Value>(&s))
-        .transpose()
-        .map_err(|_| Error::Storage)?;
-    let was_live = old.is_some();
-    let (mut current, hint) = if seq > old_seq {
-        update(db, t, depth, index, hash)?;
-        (asset, old)
+    let left = db
+        .prepare_cached("DELETE FROM pending WHERE t=? AND seq=? RETURNING coalesce(lo,seq)")?
+        .query_row(params![t, n - 1], |r| r.get::<_, u64>(0))
+        .optional()?
+        .unwrap_or(n);
+    if let Some((_, end)) = upper.filter(|(lo, _)| *lo == n + 1) {
+        db.prepare_cached("UPDATE pending SET lo=? WHERE t=? AND seq=?")?
+            .execute(params![left, t, end])?;
     } else {
-        (old, asset)
-    };
-    if let (Some(a), Some(h)) = (&mut current, hint) {
-        carry_metadata(a, &h)
+        db.prepare_cached("INSERT INTO pending(t,seq,lo) VALUES(?,?,?)")?
+            .execute(params![t, n, left])?;
     }
-    let row = current.as_ref().unwrap_or(&Value::Null);
-    db.execute(
-        "INSERT OR REPLACE INTO leaf(t,pos,seq,id,owner,grp,asset) VALUES(?,?,?,?,?,?,?)",
-        params![
-            t,
-            index,
-            seq.max(old_seq),
-            row["id"].as_str(),
-            row["ownership"]["owner"].as_str(),
-            row["grouping"][0]["group_value"].as_str(),
-            current.as_ref().map(Value::to_string)
-        ],
-    )?;
-    Ok(i64::from(current.is_some()) - i64::from(was_live))
+    Ok(true)
 }
-
 fn stage(
     db: &Connection,
     t: i64,
-    depth: usize,
+    c: Commitment,
     base: u64,
     signature: Option<&str>,
     changes: Vec<Change>,
 ) -> Result<u64, Error> {
     let mut count = 0;
     let mut delta = 0;
+    let mut dirty = BTreeSet::new();
     for change in changes {
-        if change.seq <= base
-            || db
-                .prepare_cached("INSERT OR IGNORE INTO pending VALUES(?,?)")?
-                .execute(params![t, change.seq])?
-                == 0
-        {
+        if change.seq <= base || !claim(db, t, change.seq)? {
             continue;
         }
-        delta += apply(db, t, depth, change)?;
+        let pos = change.index;
+        let (diff, changed) = record::apply(db, t, c.tree, change)?;
+        if changed {
+            dirty.insert(pos);
+        }
+        delta += diff;
         count += 1;
     }
+    tiles::update(db, t, c.depth, dirty)?;
     db.prepare_cached(
         "UPDATE tree SET cursor=coalesce(?,cursor),seen=seen+?,assets=assets+? WHERE t=?",
     )?
@@ -177,13 +100,21 @@ impl Store {
         }
         db.execute_batch("PRAGMA cache_size=-1024; PRAGMA temp_store=FILE; PRAGMA trusted_schema=OFF;
         CREATE TABLE IF NOT EXISTS tree(t INTEGER PRIMARY KEY, address TEXT UNIQUE, base INTEGER DEFAULT 0, cursor TEXT, seen INTEGER DEFAULT 0, assets INTEGER DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS leaf(t INTEGER,pos INTEGER,seq INTEGER,id TEXT,owner TEXT,grp TEXT,asset TEXT,PRIMARY KEY(t,pos));
-        CREATE UNIQUE INDEX IF NOT EXISTS asset_id ON leaf(id);
-        CREATE INDEX IF NOT EXISTS holder ON leaf(owner,id);
-        CREATE INDEX IF NOT EXISTS collection ON leaf(grp,id);
+        CREATE TABLE IF NOT EXISTS leaf(t INTEGER,pos INTEGER,seq INTEGER,id TEXT,owner TEXT,grp TEXT,asset BLOB,PRIMARY KEY(t,pos)) WITHOUT ROWID;
+        CREATE UNIQUE INDEX IF NOT EXISTS asset_id ON leaf(id) WHERE id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS holder ON leaf(owner,id) WHERE owner IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS collection ON leaf(grp,id) WHERE grp IS NOT NULL;
         CREATE TABLE IF NOT EXISTS node(t INTEGER,k INTEGER,v BLOB,PRIMARY KEY(t,k)) WITHOUT ROWID;
-        CREATE TABLE IF NOT EXISTS pending(t INTEGER,seq INTEGER,PRIMARY KEY(t,seq)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS pending(t INTEGER,seq INTEGER,lo INTEGER,PRIMARY KEY(t,seq)) WITHOUT ROWID;
         CREATE TEMP TABLE watched(t INTEGER PRIMARY KEY);")?;
+        if db.query_row(
+            "SELECT count(*) FROM pragma_table_info('pending') WHERE name='lo'",
+            [],
+            |r| r.get::<_, u32>(0),
+        )? == 0
+        {
+            db.execute("ALTER TABLE pending ADD COLUMN lo INTEGER", [])?;
+        }
         let mut ids = BTreeMap::new();
         for tree in trees {
             let address = tree.to_string();
@@ -241,19 +172,27 @@ impl Store {
     ) -> Result<(), Error> {
         let t = self.ids[&c.tree];
         let tx = self.db.transaction()?;
-        stage(&tx, t, c.depth, base, Some(signature), changes)?;
+        stage(&tx, t, c, base, Some(signature), changes)?;
         tx.commit()?;
         Ok(())
     }
     pub fn import(&mut self, batch: Vec<(Commitment, Vec<Change>)>) -> Result<u64, Error> {
         let tx = self.db.transaction()?;
         let mut inserted = 0;
+        let mut groups = BTreeMap::new();
         for (c, changes) in batch {
+            let (stored, v) = groups.entry(c.tree).or_insert((c, Vec::new()));
+            if *stored != c {
+                return Err(Error::Changed);
+            }
+            v.extend(changes);
+        }
+        for (c, changes) in groups.into_values() {
             let t = *self.ids.get(&c.tree).ok_or(Error::Params)?;
             let base = tx
                 .prepare_cached("SELECT base FROM tree WHERE t=?")?
                 .query_row([t], |r| r.get(0))?;
-            inserted += stage(&tx, t, c.depth, base, None, changes)?;
+            inserted += stage(&tx, t, c, base, None, changes)?;
         }
         tx.commit()?;
         Ok(inserted)
@@ -280,7 +219,7 @@ impl Store {
         Ok(())
     }
     pub fn root(&self, c: Commitment) -> Result<Pubkey, Error> {
-        node(&self.db, self.ids[&c.tree], 1, c.depth)
+        tiles::node(&self.db, self.ids[&c.tree], 1, c.depth)
     }
     pub fn publish(&mut self, c: Commitment, seq: u64) -> Result<(), Error> {
         let t = self.ids[&c.tree];
@@ -298,21 +237,9 @@ impl Store {
         Ok(())
     }
     pub fn path(&self, id: Pubkey) -> Result<Option<Path>, Error> {
-        let row = self
-            .db
-            .query_row(
-                "SELECT t,pos,asset FROM leaf JOIN watched USING(t) WHERE id=?",
-                [id.to_string()],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, u32>(1)?,
-                        r.get::<_, String>(2)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((t, index, s)) = row else {
+        let mut st=self.db.prepare_cached("SELECT asset,id,owner,grp,t,pos,address FROM leaf JOIN watched USING(t) JOIN tree USING(t) WHERE id=?")?;
+        let mut rows = st.query([id.to_string()])?;
+        let Some(row) = rows.next()? else {
             if let Some(s) = &self.chain {
                 if s.failed || s.slots.contains(&0) || self.ids.len() != self.ready.len() {
                     return Err(Error::Incomplete);
@@ -322,14 +249,16 @@ impl Store {
             }
             return Ok(None);
         };
-        let a: Value = serde_json::from_str(&s).map_err(|_| Error::Storage)?;
-        let tree = crate::key(&a["compression"]["tree"])?;
+        let t = row.get::<_, i64>(4)?;
+        let index = row.get::<_, u32>(5)?;
+        let tree = row
+            .get::<_, String>(6)?
+            .parse()
+            .map_err(|_| Error::Storage)?;
+        let a = record::asset(row, tree, index)?.ok_or(Error::Storage)?;
         let c = self.ready.get(&tree).ok_or(Error::Incomplete)?;
         let k = (1u32 << c.depth) + index;
-        let mut siblings = Vec::new();
-        for level in 0..c.depth {
-            siblings.push(node(&self.db, t, (k >> level) ^ 1, level)?)
-        }
+        let siblings = tiles::path(&self.db, t, c.depth, index)?;
         let proof = json!({"leaf":a["compression"]["asset_hash"],"tree_id":tree,"node_index":k,
             "root":c.root,"proof":siblings});
         Path::parse(id, &a, &proof).map(Some)

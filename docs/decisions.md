@@ -83,3 +83,7 @@ This choice puts a clear bound on the watched set. Cold start is sensitive to ar
 - **Evidence** — The [live census and replay](stories/01a2906da9e9752f-chain-discovery-validation.md) found orders of magnitude more historical changes than current trees. A root commits to a set of leaves but cannot enumerate owners.
 - **Cost** — Standard RPC supplies finality, account scans and any missing history. Scanning and replay have different resource needs. Queries check returned leaves, so an empty result never proves absence. Cached trees may change while a sweep is in progress.
 - **Revisit** — If either header response approaches the 8 MiB bound, partition scans. If public RPC replay cannot sustain the workload, use the [bulk import contract](specs/01a2906da9e97fb5-chain-discovery.md#optional-bulk-replay) with a complete decoded archive.
+
+## 2026-12-20 — Store fewer Merkle nodes and batch historical reads
+
+The [backfill design](specs/01a290b8bb247729-compact-backfill.md) keeps one latest record per position, contiguous sequence ranges and shared upper nodes. Recover lower proof levels from at most 16 adjacent positions. Bound RPC batches independently of the archive importer. This keeps the same protocol and runtime dependencies. The [release comparison](stories/01a290b8bb247154-compact-backfill-validation.md) measures the trade between disk, hashing and memory. Revisit block size if random reads dominate on large indexes. Retain the previous index directory for rollback.

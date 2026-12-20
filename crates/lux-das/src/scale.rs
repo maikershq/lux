@@ -14,6 +14,19 @@ use crate::{
 #[test]
 #[ignore = "opt-in 16K leaf disk benchmark"]
 fn sparse_store_scale() {
+    measure(None);
+}
+
+#[test]
+#[ignore = "opt-in V2 metadata and secondary index sizing"]
+fn grouped_store_scale() {
+    for uri_bytes in [128, 512] {
+        print!("grouped V2, {uri_bytes} URI bytes: ");
+        measure(Some(uri_bytes));
+    }
+}
+
+fn measure(uri_bytes: Option<usize>) {
     let path = std::env::temp_dir().join(format!(
         "lux-scale-{}-{}.db",
         std::process::id(),
@@ -25,7 +38,7 @@ fn sparse_store_scale() {
     let mut c = Commitment {
         tree: Pubkey([17; 32]),
         root: Pubkey([0; 32]),
-        version: 1,
+        version: if uri_bytes.is_some() { 2 } else { 1 },
         depth: 20,
     };
     let mut store = Store::open(path.to_str().unwrap(), &[c.tree]).unwrap();
@@ -39,18 +52,46 @@ fn sparse_store_scale() {
             let owner = hash(&[&nonce]);
             let data = hash(&[&id.0]);
             let creators = Pubkey([0; 32]);
-            let leaf = hash(&[
-                &[1],
-                &id.0,
-                &owner.0,
-                &owner.0,
-                &nonce,
-                &data.0,
-                &creators.0,
-            ]);
-            let asset = json!({"id":id,"interface":"V1_NFT","burnt":false,"ownership":{"owner":owner},
+            let (leaf, asset) = if let Some(n) = uri_bytes {
+                let collection = Pubkey([7; 32]);
+                let group = hash(&[&collection.0]);
+                let delegate = Pubkey([9; 32]);
+                let extra = hash(&[&data.0]);
+                let leaf = hash(&[
+                    &[2],
+                    &id.0,
+                    &owner.0,
+                    &delegate.0,
+                    &nonce,
+                    &data.0,
+                    &creators.0,
+                    &group.0,
+                    &extra.0,
+                    &[0],
+                ]);
+                let uri = format!("https://example.org/{id}/");
+                let uri = uri.clone() + &"x".repeat(n - uri.len());
+                let asset = json!({"id":id,"interface":"MplBubblegumV2","burnt":false,"ownership":{"owner":owner,"delegate":delegate},
+                    "content":{"metadata":{"name":format!("Offline sample #{i}"),"symbol":"TEST"},"json_uri":uri},
+                    "grouping":[{"group_key":"collection","group_value":collection,"verified":true}],
+                    "compression":{"tree":c.tree,"leaf_id":i,"compressed":true,"asset_hash":leaf,"data_hash":data,
+                    "creator_hash":creators,"collection_hash":group,"asset_data_hash":extra,"flags":0}});
+                (leaf, asset)
+            } else {
+                let leaf = hash(&[
+                    &[1],
+                    &id.0,
+                    &owner.0,
+                    &owner.0,
+                    &nonce,
+                    &data.0,
+                    &creators.0,
+                ]);
+                let asset = json!({"id":id,"interface":"V1_NFT","burnt":false,"ownership":{"owner":owner},
                 "content":{"metadata":{"name":"Offline sample"}},"grouping":[],
                 "compression":{"tree":c.tree,"leaf_id":i,"compressed":true,"asset_hash":leaf,"data_hash":data,"creator_hash":creators}});
+                (leaf, asset)
+            };
             events.push(Change {
                 seq: u64::from(i) + 1,
                 index: i,

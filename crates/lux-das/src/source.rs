@@ -12,7 +12,7 @@ use crate::{
 };
 
 const MAX_DISCOVERY: usize = 8 * 1024 * 1024;
-const MAX_PAGE: usize = 512 * 1024;
+pub(crate) const MAX_PAGE: usize = 512 * 1024;
 
 pub struct Source {
     http: Client,
@@ -38,7 +38,7 @@ struct RpcError {
 #[derive(Deserialize)]
 struct Response<T> {
     jsonrpc: String,
-    id: u64,
+    id: Option<u64>,
     result: Option<T>,
     error: Option<RpcError>,
 }
@@ -62,6 +62,14 @@ fn parse_key<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Pubkey, D::Error>
         return Err(serde::de::Error::custom("oversized public key"));
     }
     key.parse().map_err(serde::de::Error::custom)
+}
+
+pub(crate) fn throttled(reply: &Value) -> bool {
+    reply
+        .as_array()
+        .map_or(std::slice::from_ref(reply), Vec::as_slice)
+        .iter()
+        .any(|row| matches!(row["error"]["code"].as_i64(), Some(429 | -32429)))
 }
 
 impl Source {
@@ -97,17 +105,45 @@ impl Source {
         params: Value,
         cap: usize,
     ) -> Result<T, Error> {
+        let request = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
+        let response: Response<T> = self.post(&request, cap).await?;
+        if response
+            .error
+            .as_ref()
+            .is_some_and(|e| matches!(e.code, 429 | -32429))
+        {
+            return Err(Error::Busy);
+        }
+        if response.jsonrpc != "2.0" || response.id != Some(1) {
+            return Err(Error::Malformed);
+        }
+        if let Some(err) = response.error {
+            return Err(match err.code {
+                _ if response.result.is_some() => Error::Malformed,
+                -32016 => Error::Behind,
+                _ => Error::Upstream,
+            });
+        }
+        response.result.ok_or(Error::Malformed)
+    }
+
+    pub(crate) async fn post<T: DeserializeOwned>(
+        &self,
+        request: &Value,
+        cap: usize,
+    ) -> Result<T, Error> {
         let mut res = self
             .http
             .post(self.url.clone())
-            .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+            .json(request)
             .send()
             .await
             .map_err(|_| Error::Upstream)?;
         if res.status().as_u16() == 429 {
             return Err(Error::Busy);
         }
-        if !res.status().is_success() {
+        let bad_request = res.status().as_u16() == 400;
+        if !res.status().is_success() && !bad_request {
             return Err(Error::Upstream);
         }
         let mut body = Vec::new();
@@ -117,18 +153,18 @@ impl Source {
             }
             body.extend_from_slice(&bytes);
         }
-        let response: Response<T> = serde_json::from_slice(&body).map_err(|_| Error::Malformed)?;
-        if response.jsonrpc != "2.0" || response.id != 1 {
-            return Err(Error::Malformed);
-        }
-        if let Some(err) = response.error {
-            return Err(match err.code {
-                429 | -32429 => Error::Busy,
-                -32016 => Error::Behind,
-                _ => Error::Upstream,
+        if bad_request {
+            // Some providers use HTTP 400 for both unsupported batches and rate limits.
+            if serde_json::from_slice(&body).as_ref().is_ok_and(throttled) {
+                return Err(Error::Busy);
+            }
+            return Err(if request.is_array() {
+                Error::Method
+            } else {
+                Error::Upstream
             });
         }
-        response.result.ok_or(Error::Malformed)
+        serde_json::from_slice(&body).map_err(|_| Error::Malformed)
     }
 
     pub async fn discover(&self, filter: Filter) -> Result<(Box<[Pubkey]>, u64), Error> {

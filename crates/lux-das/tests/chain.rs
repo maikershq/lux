@@ -24,6 +24,29 @@ async fn rpc(mode: Arc<AtomicUsize>, reads: Arc<AtomicUsize>) -> String {
     let b: Value = serde_json::from_str(V2).unwrap();
     let handler = move |Json(q): Json<Value>| {
         let phase = mode.load(Ordering::SeqCst);
+        if let Some(batch) = q.as_array() {
+            reads.fetch_add(1, Ordering::SeqCst);
+            if phase == 5 {
+                return std::future::ready(Json(
+                    json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600}}),
+                ));
+            }
+            assert_eq!(phase, 4);
+            let rows = batch
+                .iter()
+                .rev()
+                .map(|req| {
+                    assert_eq!(req["method"], "getTransaction");
+                    let t = [&a, &b]
+                        .into_iter()
+                        .flat_map(|f| f["transactions"].as_array().unwrap())
+                        .find(|t| t["transaction"]["signatures"][0] == req["params"][0])
+                        .unwrap();
+                    json!({"jsonrpc":"2.0","id":req["id"],"result":t})
+                })
+                .collect::<Vec<_>>();
+            return std::future::ready(Json(json!(rows)));
+        }
         let p = &q["params"];
         let result = match q["method"].as_str().unwrap() {
             "getProgramAccounts" => {
@@ -56,6 +79,12 @@ async fn rpc(mode: Arc<AtomicUsize>, reads: Arc<AtomicUsize>) -> String {
                     &b
                 };
                 let rows = data["transactions"].as_array().unwrap();
+                if phase == 6 && p[0] == a["tree"] && p[1]["before"].is_null() {
+                    let failed = (1..=8u8).map(|i|json!({"slot":SLOT, "signature":bs58::encode([i;64]).into_string(), "err":"failed"})).collect::<Vec<_>>();
+                    return std::future::ready(Json(
+                        json!({"jsonrpc":"2.0","id":1,"result":failed}),
+                    ));
+                }
                 let start = rows
                     .iter()
                     .position(|t| t["transaction"]["signatures"][0] == p[1]["before"])
@@ -264,4 +293,55 @@ async fn retries_interrupted_tree_before_next_census() {
     wait(&url, |h| h["errors"] == 1 && h["ready"] == 1).await;
     mode.store(3, Ordering::SeqCst);
     wait(&url, |h| h["ready"] == 2 && h["errors"] == 0).await;
+}
+
+#[tokio::test]
+async fn reverse_order_batch_and_incompatible_endpoint() {
+    for (mode, requests) in [(4, 2), (5, 9)] {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let src = rpc(Arc::new(AtomicUsize::new(mode)), reads.clone()).await;
+        let url = serve(
+            lux_das::router_chain_batched(
+                &src,
+                ":memory:",
+                Duration::from_secs(60),
+                Duration::ZERO,
+                None,
+                4,
+            )
+            .unwrap(),
+        )
+        .await;
+        let h = wait(&url, |h| h["ready"] == 2).await;
+        assert_eq!(h["verifiedChanges"], 8);
+        assert_eq!(h["assets"], 8);
+        assert_eq!(reads.load(Ordering::SeqCst), requests);
+        assert!(call(&url, "getAssetProof", json!({"id":ID})).await["result"]["proof"].is_array());
+    }
+}
+
+#[tokio::test]
+async fn partial_prefix_can_advance_past_a_page_of_failed_signatures() {
+    let src = rpc(Arc::new(AtomicUsize::new(6)), Arc::default()).await;
+    let path = std::env::temp_dir().join(format!(
+        "lux-prefix-{}-{}.db",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let file = path.to_str().unwrap();
+    let f: Value = serde_json::from_str(V1).unwrap();
+    let line = f["transactions"][3].to_string();
+    let stats = lux_das::import_chain(&src, file, None, line.as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(stats["staged"], 1);
+    let url = serve(
+        lux_das::router_chain(&src, file, Duration::from_secs(60), Duration::ZERO, None).unwrap(),
+    )
+    .await;
+    wait(&url, |h| h["ready"] == 2).await;
+    std::fs::remove_file(path).unwrap();
 }

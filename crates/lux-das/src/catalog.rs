@@ -91,6 +91,7 @@ pub struct Status {
     pub unrelated: usize,
     pub queue: VecDeque<Pubkey>,
     pub restore: VecDeque<(Commitment, u64)>,
+    pub hints: BTreeMap<Pubkey, (Commitment, u64)>,
     pub disk_limit: Option<u64>,
     pub stalled: bool,
     pub retries: BTreeMap<Pubkey, (u8, Instant)>,
@@ -207,7 +208,12 @@ impl Store {
         self.ready = ready;
         self.errors.retain(|t| self.ids.contains_key(t));
         s.retries.retain(|t, _| self.ids.contains_key(t));
+        // Similar depths and sequences often share an active root offset.
+        restore
+            .make_contiguous()
+            .sort_unstable_by_key(|(c, seq)| (c.depth, *seq));
         s.restore = restore;
+        s.hints = queue.iter().map(|t| (*t, snap.entries[t])).collect();
         s.queue = queue;
         s.targets = target_sum;
         s.slots = snap.slots;
@@ -283,6 +289,7 @@ mod tests {
         let mut c = sample(40);
         db.reconcile(&c).unwrap();
         let head = *c.entries.keys().next().unwrap();
+        assert_eq!(db.chain.as_ref().unwrap().hints[&head], c.entries[&head]);
         let q = &mut db.chain.as_mut().unwrap().queue;
         assert_eq!(q.pop_front(), Some(head));
         q.push_back(head);

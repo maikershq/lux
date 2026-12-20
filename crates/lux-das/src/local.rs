@@ -5,28 +5,22 @@ use std::{
 };
 
 use lux_wire::types::Pubkey;
-use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::time::sleep;
 
 use crate::{
-    Error, Filter, Service, events,
+    Error, Filter, Service,
     proof::{self, Commitment, Path},
     source::Source,
     store::Store,
 };
 
-#[derive(Deserialize)]
-struct Signature {
-    signature: String,
-    slot: u64,
-    err: Option<Value>,
-}
-
 pub struct Local {
     db: Mutex<Store>,
     trees: Vec<Pubkey>,
-    delay: Duration,
+    pub(crate) delay: Duration,
+    pub(crate) batch: AtomicUsize,
 }
 
 impl Local {
@@ -37,13 +31,20 @@ impl Local {
         Ok(Self {
             db: Mutex::new(Store::open(path, &trees)?),
             trees,
+            batch: AtomicUsize::new(1),
             delay,
         })
     }
-    pub fn chain(path: &str, delay: Duration, limit: Option<u64>) -> Result<Self, Error> {
+    pub fn chain(
+        path: &str,
+        delay: Duration,
+        limit: Option<u64>,
+        batch: usize,
+    ) -> Result<Self, Error> {
         Ok(Self {
             db: Mutex::new(Store::full(path, limit)?),
             trees: vec![],
+            batch: AtomicUsize::new(batch),
             delay,
         })
     }
@@ -152,11 +153,13 @@ impl Local {
         }
         Ok(Some(delay))
     }
-    fn lock(&self) -> Result<MutexGuard<'_, Store>, Error> {
+    pub(crate) fn lock(&self) -> Result<MutexGuard<'_, Store>, Error> {
         self.db.lock().map_err(|_| Error::Storage)
     }
     pub fn stats(&self) -> Result<Value, Error> {
-        self.lock()?.stats()
+        let mut stats = self.lock()?.stats()?;
+        stats["historyBatch"] = json!(self.batch.load(Ordering::Relaxed));
+        Ok(stats)
     }
 
     pub fn start(state: &Arc<Service>, interval: Duration) {
@@ -220,9 +223,19 @@ impl Local {
             .chain
             .as_ref()
             .map_or(0, |s| s.slots[0].max(s.slots[1]));
-        let (headers, slot) = source.accounts(&[tree], floor, 0, proof::HEADER).await?;
-        let (mut c, target) =
-            Commitment::from_header(tree, headers[0].as_ref().ok_or(Error::Proof)?)?;
+        let hint = self
+            .lock()?
+            .chain
+            .as_mut()
+            .and_then(|s| s.hints.remove(&tree));
+        let (mut c, target, slot) = if let Some((c, n)) = hint {
+            (c, n, floor)
+        } else {
+            let (headers, slot) = source.accounts(&[tree], floor, 0, proof::HEADER).await?;
+            let (c, target) =
+                Commitment::from_header(tree, headers[0].as_ref().ok_or(Error::Proof)?)?;
+            (c, target, slot)
+        };
         let p = self.lock()?.progress(tree)?;
         if p.newest > target {
             return Err(Error::Behind);
@@ -232,63 +245,9 @@ impl Local {
         }
         self.lock()?.unpublish(tree)?;
         let needed = target - p.base;
-        if p.seen < needed {
-            let limit = if self.trees.is_empty() { 8 } else { 32 };
-            let mut query = json!({"commitment":"finalized","limit":limit,"minContextSlot":slot});
-            if let Some(before) = &p.before {
-                query["before"] = json!(before)
-            }
-            let signatures: Vec<Signature> = source
-                .call("getSignaturesForAddress", json!([tree, query]), 128 * 1024)
-                .await?;
-            if signatures.is_empty() {
-                self.lock()?.rewind(tree)?;
-                return Err(Error::Incomplete);
-            }
-            if signatures.len() > limit {
-                return Err(Error::TooLarge);
-            }
-            for record in signatures {
-                let sig = record.signature;
-                if sig.len() > 88
-                    || bs58::decode(&sig)
-                        .into_vec()
-                        .map_err(|_| Error::Malformed)?
-                        .len()
-                        != 64
-                    || Some(&sig) == p.before.as_ref()
-                {
-                    return Err(Error::Malformed);
-                }
-                let changes = if record.err.is_some() {
-                    vec![]
-                } else {
-                    sleep(self.delay).await;
-                    let tx: Value = source
-                        .call(
-                            "getTransaction",
-                            json!([sig,{"commitment":"finalized","encoding":"json",
-                        "maxSupportedTransactionVersion":0}]),
-                            512 * 1024,
-                        )
-                        .await?;
-                    if tx["slot"] != record.slot || tx["transaction"]["signatures"][0] != sig {
-                        return Err(Error::Malformed);
-                    }
-                    events::decode(c, &tx)?
-                };
-                if changes.iter().any(|e| e.seq > target) {
-                    self.lock()?.rewind(tree)?;
-                    return Ok(true);
-                }
-                self.lock()?.ingest(c, p.base, &sig, changes)?;
-                if self.lock()?.progress(tree)?.seen == needed {
-                    break;
-                }
-            }
-            if self.lock()?.progress(tree)?.seen != needed {
-                return Ok(true);
-            }
+        let limit = if self.trees.is_empty() { 8 } else { 32 };
+        if p.seen < needed && !self.replay_page(source, c, slot, target, &p, limit).await? {
+            return Ok(true);
         }
         c.root = self.lock()?.root(c)?;
         let expected = std::collections::BTreeMap::from([(tree, target)]);

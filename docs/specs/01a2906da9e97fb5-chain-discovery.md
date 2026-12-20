@@ -24,7 +24,8 @@ Follow the [quick start](../../README.md#lightweight-das-service). Set `LUX_DAS_
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `LUX_DAS_SYNC_SECS` | 60 | Target time between scans of the two programs. A replay turn may delay the next scan. |
-| `LUX_DAS_HISTORY_DELAY_MS` | 1200 | Pause before a transaction download and between worker turns. Increase on shared RPCs. |
+| `LUX_DAS_HISTORY_DELAY_MS` | 1200 | Pause before a transaction request and between worker turns. Increase on shared RPCs. |
+| `LUX_DAS_HISTORY_BATCH` | 1 | Group 1–8 finalized transactions per request. See [compact backfill and upgrade notes](01a290b8bb247729-compact-backfill.md). |
 | `LUX_DAS_MAX_MIB` | Unset | Optional SQLite main-file ceiling. Reserve separate space for rollback journals, temporary files and backups. |
 | `LUX_DAS_WITNESS_RPC` | Unset | If deliberately configured, only the separate `/compat` route uses DAS. Local requests never call it. |
 
