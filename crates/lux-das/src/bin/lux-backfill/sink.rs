@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::spool::{MirrorState, Spool, SpoolFrame, permit_fresh};
 
 const META_SYNC_INTERVAL: Duration = Duration::from_secs(4);
+const FLUSH_INTERVAL: Duration = Duration::from_secs(10);
 const COALESCE_MAX_JSONL: usize = 4 << 20;
 const COALESCE_MAX_FRAMES: usize = 64;
 
@@ -38,6 +39,7 @@ pub struct Sink {
     meta: MirrorState,
     spool_batches: u64,
     last_meta_save: Instant,
+    last_flush: Instant,
     meta_dirty: bool,
 }
 
@@ -76,6 +78,7 @@ impl Sink {
                     meta,
                     spool_batches: count,
                     last_meta_save: Instant::now(),
+                    last_flush: Instant::now(),
                     meta_dirty: false,
                 });
             }
@@ -104,6 +107,7 @@ impl Sink {
             meta,
             spool_batches,
             last_meta_save: Instant::now(),
+            last_flush: Instant::now(),
             meta_dirty: false,
         };
         sink.flush_spool(&|| Ok(())).await?;
@@ -346,12 +350,14 @@ impl Sink {
             self.db = None;
         }
         self.sync_meta()?;
+        self.last_flush = Instant::now();
         Ok(flushed_all)
     }
 
-    /// Stage one ordered decoded batch. Writes directly to SQLite when allowed, or
-    /// appends to the fast local spool when the archive disk is busy.
-    /// Returns `Ok(false)` when the spool hits `--stage-max-mib` so the worker yields cleanly.
+    /// Stage one ordered decoded batch. When a local spool is configured, always
+    /// buffer on fast local storage first and drain coalesced multi-frame commits to
+    /// SQLite only periodically while `flush_permit` is active — cutting archive-disk
+    /// fsyncs by up to 64x and keeping the hot decode pipeline free of HDD stalls.
     pub async fn commit_batch(
         &mut self,
         frame: SpoolFrame,
@@ -372,33 +378,21 @@ impl Sink {
             return Ok(true);
         }
 
-        if self.can_flush() {
-            if self.flush_spool(check_permit).await? {
-                if self.db.is_none() {
-                    self.db = Some(Self::open_archive(&self.cfg, &self.rpc).await?);
-                }
-                let db = self.db.as_mut().unwrap();
-                db.commit_linked(
-                    frame.start,
-                    frame.end,
-                    frame.blocks,
-                    frame.bytes,
-                    &frame.jsonl,
-                    frame.tip.as_deref(),
-                )
-                .map_err(Error::other)?;
-                self.sync_meta()?;
-                return Ok(true);
-            }
-        } else {
-            // Release W: handle immediately so zero archive-disk I/O occurs while busy.
+        if !self.can_flush() {
+            // Release archive handle immediately so zero archive-disk I/O occurs while busy.
             self.db = None;
+        }
+        let has_space_before = self.spool.as_ref().unwrap().has_space();
+        if !has_space_before {
+            if self.can_flush() {
+                self.flush_spool(check_permit).await?;
+            }
+            if !self.spool.as_ref().unwrap().has_space() {
+                return Ok(false);
+            }
         }
 
         let sp = self.spool.as_ref().unwrap();
-        if !sp.has_space() {
-            return Ok(false);
-        }
         let line_count = frame.jsonl.iter().filter(|&&b| b == b'\n').count() as u64;
         let should_sync = self.last_meta_save.elapsed() >= META_SYNC_INTERVAL;
         sp.append(&frame, should_sync)?;
@@ -412,6 +406,14 @@ impl Sink {
         } else {
             self.meta_dirty = true;
         }
-        Ok(sp.has_space())
+
+        let sp_full = !sp.has_space();
+        let due_flush = self.spool_batches >= COALESCE_MAX_FRAMES as u64
+            || self.last_flush.elapsed() >= FLUSH_INTERVAL
+            || sp_full;
+        if due_flush && self.can_flush() {
+            self.flush_spool(check_permit).await?;
+        }
+        Ok(self.spool.as_ref().unwrap().has_space())
     }
 }

@@ -131,7 +131,7 @@ pub async fn run_async(
         return Ok(());
     }
 
-    let window = concurrency.max(workers).clamp(2, 16);
+    let window = concurrency.saturating_add(4).clamp(2, 16);
     let fetch_sem = Arc::new(Semaphore::new(concurrency.max(1)));
     let decode_sem = Arc::new(Semaphore::new(workers.max(1)));
     let mut pending = batches.into_iter();

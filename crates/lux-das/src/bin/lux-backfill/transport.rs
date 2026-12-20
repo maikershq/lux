@@ -7,12 +7,16 @@ use reqwest::{
 use std::{
     io::{Error, Result},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::time::sleep;
 
 const MAX_RETRIES: usize = 6;
+const POOL_CLIENTS: usize = 4;
 
 pub fn matches_range(s: &str, start: u64, bytes: usize) -> bool {
     let Some((ends, size)) = s.split_once('/') else {
@@ -54,7 +58,8 @@ impl Pacer {
 }
 
 struct Inner {
-    client: Client,
+    clients: Vec<Client>,
+    next_client: AtomicUsize,
     permit: Option<PathBuf>,
     pacer: Pacer,
     rate: u64,
@@ -67,20 +72,28 @@ pub struct Reader {
 
 impl Reader {
     pub fn new(permit: Option<PathBuf>, rate: u64) -> Result<Self> {
-        let client = Client::builder()
-            .user_agent("lux-backfill/0.1 (https://github.com/maikershq/lux)")
-            .redirect(reqwest::redirect::Policy::none())
-            .no_gzip()
-            .no_zstd()
-            .tcp_nodelay(true)
-            .pool_max_idle_per_host(16)
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(45))
-            .build()
-            .map_err(|_| Error::other("archive HTTP client"))?;
+        let mut clients = Vec::with_capacity(POOL_CLIENTS);
+        for _ in 0..POOL_CLIENTS {
+            let client = Client::builder()
+                .user_agent("lux-backfill/0.1 (https://github.com/maikershq/lux)")
+                .redirect(reqwest::redirect::Policy::none())
+                .no_gzip()
+                .no_zstd()
+                .tcp_nodelay(true)
+                .http2_adaptive_window(true)
+                .http2_initial_stream_window_size(4 * 1024 * 1024)
+                .http2_initial_connection_window_size(16 * 1024 * 1024)
+                .pool_max_idle_per_host(8)
+                .connect_timeout(Duration::from_secs(8))
+                .timeout(Duration::from_secs(45))
+                .build()
+                .map_err(|_| Error::other("archive HTTP client"))?;
+            clients.push(client);
+        }
         Ok(Self {
             inner: Arc::new(Inner {
-                client,
+                clients,
+                next_client: AtomicUsize::new(0),
                 permit,
                 pacer: Pacer::new(rate),
                 rate,
@@ -89,7 +102,12 @@ impl Reader {
     }
 
     pub fn client(&self) -> &Client {
-        &self.inner.client
+        &self.inner.clients[0]
+    }
+
+    fn pick_client(&self) -> &Client {
+        let idx = self.inner.next_client.fetch_add(1, Ordering::Relaxed);
+        &self.inner.clients[idx % self.inner.clients.len()]
     }
 
     pub fn rate(&self) -> u64 {
@@ -157,8 +175,7 @@ impl Reader {
         n: usize,
     ) -> std::result::Result<Vec<u8>, (bool, Option<Duration>, Error)> {
         let response = self
-            .inner
-            .client
+            .pick_client()
             .get(url)
             .header(RANGE, range_hdr)
             .send()
