@@ -1126,9 +1126,11 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "sha3",
  "solana-address",
  "tokio",
+ "zstd 0.13.6",
 ]
 
 [[package]]

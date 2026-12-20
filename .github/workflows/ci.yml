@@ -26,9 +26,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --features lux-das/archive -- -D warnings
       - name: Run workspace tests
-        run: cargo test --workspace
+        run: cargo test --locked --workspace --features lux-das/archive
       - name: Enforce <420 LOC per Rust file
         run: |
           python3 - <<'PY'

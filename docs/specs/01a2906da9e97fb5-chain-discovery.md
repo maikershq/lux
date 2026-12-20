@@ -60,6 +60,6 @@ target/release/lux-das --import-jsonl changes.jsonl
 target/release/lux-das
 ```
 
-[Import](../../crates/lux-das/src/import.rs) reads at most 256 KiB per line, commits up to 128 changes or 512 KiB of contributing source rows per batch and skips failed transactions. Unknown trees are skipped. Invalid rows abort the current batch. Replaying a file is safe because insertions deduplicate by tree and sequence. The service fills gaps using RPC, then checks roots before publishing. The importer consumes decoded transactions. A CAR archive needs a separate decoder and filter before this step.
+[Import](../../crates/lux-das/src/import.rs) reads at most 256 KiB per line, commits up to 128 changes or 512 KiB of contributing source rows per batch and skips failed transactions. Unknown trees are skipped. Invalid rows abort the current batch. Replaying a file is safe because insertions deduplicate by tree and sequence. The service fills gaps using RPC, then checks roots before publishing. The importer consumes decoded transactions. The optional [archive worker](01a290d445957006-archive-backfill.md) decodes and filters Old Faithful CAR ranges directly.
 
 See [live measurements](../stories/01a2906da9e9752f-chain-discovery-validation.md), [integration tests](../../crates/lux-das/tests/chain.rs) and [operating decisions](../decisions.md).

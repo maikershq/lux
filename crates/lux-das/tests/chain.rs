@@ -345,3 +345,36 @@ async fn partial_prefix_can_advance_past_a_page_of_failed_signatures() {
     wait(&url, |h| h["ready"] == 2).await;
     std::fs::remove_file(path).unwrap();
 }
+
+#[cfg(feature = "archive")]
+#[tokio::test]
+async fn prior_trees_require_complete_sequences_and_matching_roots() {
+    let source = rpc(Arc::new(AtomicUsize::new(3)), Arc::default()).await;
+    let mut db = lux_das::archive::Archive::open(&source, ":memory:", 2 << 20, SLOT)
+        .await
+        .unwrap();
+    let mut slots = db.seed_slots(&source).await.unwrap();
+    assert_eq!(slots.len(), 10);
+    for f in [V1, V2] {
+        assert!(db.verify_prefix(&source).await.is_err());
+        let v: Value = serde_json::from_str(f).unwrap();
+        for row in v["transactions"].as_array().unwrap() {
+            let slot = row["slot"].as_u64().unwrap();
+            assert!(slots.remove(&slot));
+            let record = row.to_string();
+            assert!(db.seed(slot + 1, 1, record.as_bytes()).is_err());
+            for _ in 0..2 {
+                db.seed(slot, record.len() as u64, record.as_bytes())
+                    .unwrap();
+            }
+        }
+    }
+    assert!(db.seed_slots(&source).await.unwrap().is_empty());
+    db.verify_prefix(&source).await.unwrap();
+    let status = db.status().unwrap();
+    assert_eq!(status["prefixVerifiedTrees"], 2);
+    assert_eq!(status["next"], SLOT);
+    assert_eq!(status["seedBlocks"], 10);
+    assert_eq!(status["staged"], 8);
+    assert_eq!(status["catalog"]["ready"], 0);
+}

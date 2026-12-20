@@ -39,7 +39,7 @@ export LUX_DAS_FULL_CHAIN=true LUX_DAS_INDEX_DB=./assets.db
 cargo run --locked --release -p lux-das
 ```
 
-Check `GET /health` for `local.verifiedChanges` and `local.targetChanges`. While `coverage.partial` is true, lists include verified trees only. Empty results cannot establish absence. For large indexes, [size the disk](docs/stories/01a290b8bb247154-compact-backfill-validation.md) and [stream history](docs/specs/01a2906da9e97fb5-chain-discovery.md#optional-bulk-replay). For a smaller footprint, [select trees](docs/specs/01a29048e4db76f4-local-compressed.md#routes-and-coverage).
+Check `GET /health` for `local.verifiedChanges` and `local.targetChanges`. While `coverage.partial` is true, lists include verified trees only. Empty results cannot establish absence. For large indexes, [size the disk](docs/stories/01a290b8bb247154-compact-backfill-validation.md) and [stream Old Faithful blocks](docs/specs/01a290d445957006-archive-backfill.md#run). For a smaller footprint, [select trees](docs/specs/01a29048e4db76f4-local-compressed.md#routes-and-coverage).
 
 ```bash
 curl -sS http://127.0.0.1:8891/ -H 'Content-Type: application/json' \

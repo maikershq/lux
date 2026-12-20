@@ -87,3 +87,7 @@ This choice puts a clear bound on the watched set. Cold start is sensitive to ar
 ## 2026-12-20 — Store fewer Merkle nodes and batch historical reads
 
 The [backfill design](specs/01a290b8bb247729-compact-backfill.md) keeps one latest record per position, contiguous sequence ranges and shared upper nodes. Recover lower proof levels from at most 16 adjacent positions. Bound RPC batches independently of the archive importer. This keeps the same protocol and runtime dependencies. The [release comparison](stories/01a290b8bb247154-compact-backfill-validation.md) measures the trade between disk, hashing and memory. Revisit block size if random reads dominate on large indexes. Retain the previous index directory for rollback.
+
+## 2026-12-20 — Run historical extraction in a separate process
+
+The [archive worker](specs/01a290d445957006-archive-backfill.md) uses the MIT-licensed Jetstreamer reader subset and existing Lux codecs. Keeping the full plugin runner outside the serving process avoids its ledger and runtime dependencies. Use targeted slots only when all earlier active trees agree with their finalized sequences and roots. Preserve the contiguous cursor independently of RPC pagination. The [archive measurements](stories/01a290d445957023-archive-benchmarks.md) show that targeted replay can eliminate large transfers in sparse periods. Dense periods still require scanning and filtering. Revisit the range reader if the mirror changes its index or wire format.

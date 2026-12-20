@@ -1,4 +1,6 @@
 //! A read-only, on-demand subset of DAS for Core, Token Metadata and Bubblegum.
+#[cfg(feature = "archive")]
+pub mod archive;
 mod catalog;
 mod collection;
 #[cfg(test)]

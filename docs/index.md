@@ -12,6 +12,7 @@ Start with the [RPC proxy](../README.md#solana-rpc-proxy) or [DAS service](../RE
 
 | Document | Description |
 | --- | --- |
+| [Archive worker](./specs/01a290d445957006-archive-backfill.md) | Build, run and recover a bounded Jetstreamer reader for Old Faithful. |
 | [Compact backfill](./specs/01a290b8bb247729-compact-backfill.md) | Bounded historical batches, SQLite layout and upgrade safety. |
 | [Chain-wide discovery](./specs/01a2906da9e97fb5-chain-discovery.md) | Automatic tree scans, streaming import, disk budgets and partial results. |
 | [Local compressed index](./specs/01a29048e4db76f4-local-compressed.md) | Configure replay, local ownership and proof routes, readiness and recovery. |
@@ -26,6 +27,7 @@ Start with the [RPC proxy](../README.md#solana-rpc-proxy) or [DAS service](../RE
 
 | Document | Description |
 | --- | --- |
+| [Archive benchmark](./stories/01a290d445957023-archive-benchmarks.md) | Mainnet sparse and contiguous reads, fidelity and restart checks. |
 | [Backfill sizing](./stories/01a290b8bb247154-compact-backfill-validation.md) | Storage projections, proof costs, archive options and coverage checks. |
 | [Chain discovery validation](./stories/01a2906da9e9752f-chain-discovery-validation.md) | Mainnet coverage, replay and memory measurements, research and limitations. |
 | [Local replay and proof measurements](./stories/01a290491b6170ad-local-compressed-validation.md) | Mainnet cold start and recovery, sparse storage measurements and source research. |

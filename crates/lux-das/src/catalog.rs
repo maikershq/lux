@@ -25,6 +25,8 @@ struct Row {
 #[derive(Default)]
 pub struct Census {
     pub entries: BTreeMap<Pubkey, (Commitment, u64)>,
+    #[cfg(feature = "archive")]
+    pub created: BTreeMap<Pubkey, u64>,
     pub slots: [u64; 2],
     pub empty: usize,
     pub unrelated: usize,
@@ -74,6 +76,9 @@ impl Census {
                 self.empty += 1;
                 continue;
             }
+            #[cfg(feature = "archive")]
+            self.created
+                .insert(tree, u64::from_le_bytes(b[42..50].try_into().unwrap()));
             if self.entries.insert(tree, (c, target)).is_some() {
                 return Err(Error::Malformed);
             }

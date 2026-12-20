@@ -1,0 +1,29 @@
+@startuml
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam roundcorner 8
+skinparam ArrowColor #335572
+skinparam rectangle {
+    BorderColor #27637A
+    BackgroundColor #EDF7FA
+}
+skinparam database {
+    BorderColor #B36C28
+    BackgroundColor #FFF6E7
+}
+rectangle "Finalized tree census\nStandard Solana RPC" as census
+rectangle "Optional sparse prefix\nFind candidate slots" as seed
+rectangle "Contiguous range\nResume at next slot" as follow
+rectangle "Jetstreamer reader\nOld Faithful index + CAR ranges" as archive
+rectangle "Check links and block\nSelect Bubblegum transactions" as filter
+database "SQLite\nLeaf changes and checkpoints" as db
+rectangle "Lux DAS\nRecheck active roots before serving" as serve
+census -down-> seed : Earlier trees
+census -down-> follow : Main range
+seed -down-> archive
+follow -down-> archive
+archive -down-> filter
+filter -down-> db
+db -down-> serve : Stop writer first
+@enduml

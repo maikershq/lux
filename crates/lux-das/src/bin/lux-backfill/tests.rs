@@ -1,0 +1,134 @@
+use super::*;
+use sha2::{Digest, Sha256};
+
+fn section(body: &[u8]) -> Vec<u8> {
+    let mut node = vec![(36 + body.len()) as u8, 1, 0x71, 0x12, 32];
+    node.extend(Sha256::digest(body));
+    node.extend(body);
+    node
+}
+
+#[test]
+fn rejects_partial_or_substituted_blocks() {
+    let block = section(&[0x85, 2, 7, 0x80, 0x80, 0x80]);
+    assert!(jetstreamer::decode(7, &block, &mut Vec::new()).is_ok());
+    assert!(jetstreamer::decode(8, &block, &mut Vec::new()).is_err());
+    for end in 0..block.len() {
+        assert!(jetstreamer::decode(7, &block[..end], &mut Vec::new()).is_err());
+    }
+    let mut b = block.clone();
+    b[10] ^= 1;
+    assert!(jetstreamer::decode(7, &b, &mut Vec::new()).is_err());
+    assert!(jetstreamer::decode(7, &[block.clone(), block].concat(), &mut Vec::new()).is_err());
+}
+#[test]
+fn range_must_be_exact() {
+    assert!(transport::matches_range("bytes 12-23/48", 12, 12));
+    for bad in [
+        "bytes 12-22/48",
+        "bytes 11-22/48",
+        "bytes 12-23/23",
+        "bytes 12-23/*",
+        "bytes 12-23/48 junk",
+    ] {
+        assert!(!transport::matches_range(bad, 12, 12));
+    }
+}
+#[test]
+fn reads_skipped_slots_without_guessing() {
+    let mut records = vec![0; 36];
+    records[0..8].copy_from_slice(&59u64.to_le_bytes());
+    records[8..12].copy_from_slice(&112u32.to_le_bytes());
+    assert_eq!(jetstreamer::range(&records, 0).unwrap(), Some((59, 112)));
+    assert_eq!(jetstreamer::range(&records, 1).unwrap(), None);
+    assert!(jetstreamer::range(&records, 3).is_err());
+}
+
+#[test]
+#[ignore = "set LUX_TEST_CAR_DIR to a folder containing <slot>.car samples"]
+fn decode_samples() {
+    for file in std::fs::read_dir(std::env::var("LUX_TEST_CAR_DIR").unwrap()).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|x| x != "car") {
+            continue;
+        }
+        let slot = path.file_stem().unwrap().to_str().unwrap().parse().unwrap();
+        let data = std::fs::read(&path).unwrap();
+        let mut out = vec![];
+        let n = jetstreamer::decode(slot, &data, &mut out)
+            .unwrap_or_else(|e| panic!("slot {slot}: {e}"));
+        println!(
+            "slot={slot} bytes={} transactions={n} matched={}",
+            data.len(),
+            out.iter().filter(|&&b| b == 10).count()
+        );
+        for v in [
+            include_str!("../../../tests/fixtures/replay-v1.json"),
+            include_str!("../../../tests/fixtures/replay-v2.json"),
+        ] {
+            let fixture: serde_json::Value = serde_json::from_str(v).unwrap();
+            let tx = &fixture["transactions"][0];
+            if tx["slot"] == slot {
+                let got = std::str::from_utf8(&out)
+                    .unwrap()
+                    .lines()
+                    .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+                    .find(|r| {
+                        r["transaction"]["signatures"][0] == tx["transaction"]["signatures"][0]
+                    })
+                    .unwrap();
+                for (i, g) in tx["meta"]["innerInstructions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                {
+                    for (j, ix) in g["instructions"].as_array().unwrap().iter().enumerate() {
+                        assert_eq!(
+                            ix["data"],
+                            got["meta"]["innerInstructions"][i]["instructions"][j]["data"]
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn revoked_permit_stops_the_reader() {
+    let path = std::env::temp_dir().join(format!("lux-permit-{}", std::process::id()));
+    let reader = Reader::new(Some(path.clone()), 4096).unwrap();
+    let file = std::fs::File::create_new(&path).unwrap();
+    assert!(reader.check().is_ok());
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    assert!(reader.check().is_err());
+    drop(file);
+    std::fs::remove_file(path).unwrap();
+    assert!(reader.check().is_err());
+}
+
+#[test]
+fn planned_range_does_not_span_disjoint_bytes() {
+    let mut bytes = Vec::new();
+    for (offset, n) in [(0u64, 0u32), (59, 40), (0, 0), (99, 32), (300, 90)] {
+        bytes.extend(offset.to_le_bytes());
+        bytes.extend(n.to_le_bytes());
+    }
+    let b = Batch::plan(100, &bytes).unwrap();
+    assert_eq!((b.start, b.end, b.offset, b.bytes), (100, 104, 59, 72));
+    assert_eq!(b.blocks, [(101, 40), (103, 32)]);
+    assert_eq!(Batch::plan(104, &bytes[48..]).unwrap().end, 105);
+}
+
+#[test]
+fn rejects_excess_detached_frames_before_staging() {
+    let mut slot = Vec::new();
+    for i in 0..=4096u16 {
+        let [a, b] = i.to_be_bytes();
+        slot.extend(section(&[0x85, 6, 0xf6, 0xf6, 0xf6, 0x42, a, b]));
+    }
+    slot.extend(section(&[0x85, 2, 7, 0x80, 0x80, 0x80]));
+    assert!(jetstreamer::decode(7, &slot, &mut Vec::new()).is_err());
+}
