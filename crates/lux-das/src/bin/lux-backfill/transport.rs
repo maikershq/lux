@@ -1,14 +1,18 @@
-//! Bounded HTTPS range reader. Reject missing or substituted ranges.
+//! Bounded HTTPS range reader with shared token-bucket pacing and transient retry.
+//! Rejects missing or substituted ranges.
 use reqwest::{
     Client, StatusCode,
-    header::{CONTENT_RANGE, RANGE},
+    header::{CONTENT_RANGE, RANGE, RETRY_AFTER},
 };
 use std::{
     io::{Error, Result},
     path::PathBuf,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::time::sleep;
+
+const MAX_RETRIES: usize = 6;
 
 pub fn matches_range(s: &str, start: u64, bytes: usize) -> bool {
     let Some((ends, size)) = s.split_once('/') else {
@@ -23,10 +27,42 @@ pub fn matches_range(s: &str, start: u64, bytes: usize) -> bool {
     ends == format!("bytes {start}-{end}") && size.parse::<u64>().is_ok_and(|n| n > end)
 }
 
-pub struct Reader {
-    pub(super) client: Client,
+struct Pacer {
+    rate: u64,
+    next_at: Mutex<Instant>,
+}
+
+impl Pacer {
+    fn new(rate: u64) -> Self {
+        Self {
+            rate,
+            next_at: Mutex::new(Instant::now()),
+        }
+    }
+
+    fn reserve(&self, bytes: usize) -> Duration {
+        if self.rate == 0 || bytes == 0 {
+            return Duration::ZERO;
+        }
+        let cost = Duration::from_secs_f64(bytes as f64 / self.rate as f64);
+        let now = Instant::now();
+        let mut next = self.next_at.lock().unwrap_or_else(|e| e.into_inner());
+        let base = if *next > now { *next } else { now };
+        *next = base + cost;
+        base.saturating_duration_since(now)
+    }
+}
+
+struct Inner {
+    client: Client,
     permit: Option<PathBuf>,
-    pub(super) rate: u64,
+    pacer: Pacer,
+    rate: u64,
+}
+
+#[derive(Clone)]
+pub struct Reader {
+    inner: Arc<Inner>,
 }
 
 impl Reader {
@@ -36,18 +72,32 @@ impl Reader {
             .redirect(reqwest::redirect::Policy::none())
             .no_gzip()
             .no_zstd()
+            .tcp_nodelay(true)
+            .pool_max_idle_per_host(16)
             .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(120))
+            .timeout(Duration::from_secs(45))
             .build()
             .map_err(|_| Error::other("archive HTTP client"))?;
         Ok(Self {
-            client,
-            permit,
-            rate,
+            inner: Arc::new(Inner {
+                client,
+                permit,
+                pacer: Pacer::new(rate),
+                rate,
+            }),
         })
     }
+
+    pub fn client(&self) -> &Client {
+        &self.inner.client
+    }
+
+    pub fn rate(&self) -> u64 {
+        self.inner.rate
+    }
+
     pub fn check(&self) -> Result<()> {
-        if let Some(p) = &self.permit {
+        if let Some(p) = &self.inner.permit {
             let recent = p
                 .metadata()
                 .and_then(|m| m.modified())
@@ -60,6 +110,17 @@ impl Reader {
         }
         Ok(())
     }
+
+    async fn sleep_checked(&self, mut dur: Duration) -> Result<()> {
+        while !dur.is_zero() {
+            self.check()?;
+            let step = dur.min(Duration::from_millis(200));
+            sleep(step).await;
+            dur = dur.saturating_sub(step);
+        }
+        self.check()
+    }
+
     pub async fn read(&self, epoch: u64, index: bool, start: u64, n: usize) -> Result<Vec<u8>> {
         self.check()?;
         if !(1..=32 * 1024 * 1024).contains(&n) {
@@ -67,46 +128,95 @@ impl Reader {
         }
         let suffix = if index { "-slot-ranges.raw" } else { ".car" };
         let url = format!("https://files.old-faithful.net/{epoch}/epoch-{epoch}{suffix}");
-        let mut response = self
+        let range_hdr = format!("bytes={start}-{}", start + n as u64 - 1);
+
+        let mut attempt = 0usize;
+        loop {
+            self.check()?;
+            match self.read_once(&url, &range_hdr, start, n).await {
+                Ok(body) => return Ok(body),
+                Err((transient, retry_after, err)) => {
+                    if !transient || attempt >= MAX_RETRIES {
+                        return Err(err);
+                    }
+                    attempt += 1;
+                    let base_ms = 400u64.saturating_mul(1u64 << (attempt - 1)).min(15_000);
+                    let jitter = (start ^ (attempt as u64 * 97)) % 250;
+                    let wait = retry_after.unwrap_or(Duration::from_millis(base_ms + jitter));
+                    self.sleep_checked(wait).await?;
+                }
+            }
+        }
+    }
+
+    async fn read_once(
+        &self,
+        url: &str,
+        range_hdr: &str,
+        start: u64,
+        n: usize,
+    ) -> std::result::Result<Vec<u8>, (bool, Option<Duration>, Error)> {
+        let response = self
+            .inner
             .client
             .get(url)
-            .header(RANGE, format!("bytes={start}-{}", start + n as u64 - 1))
+            .header(RANGE, range_hdr)
             .send()
             .await
-            .map_err(|_| Error::other("archive connection failed"))?;
-        if response.status() != StatusCode::PARTIAL_CONTENT
+            .map_err(|_| (true, None, Error::other("archive connection failed")))?;
+        let status = response.status();
+        let retry_after = response
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .map(|s| Duration::from_secs(s.clamp(1, 30)));
+        if status == StatusCode::TOO_MANY_REQUESTS
+            || status.is_server_error()
+            || matches!(status.as_u16(), 520..=529)
+        {
+            return Err((
+                true,
+                retry_after,
+                Error::other(format!("archive HTTP {status}")),
+            ));
+        }
+        if status != StatusCode::PARTIAL_CONTENT
             || !response
                 .headers()
                 .get(CONTENT_RANGE)
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|s| matches_range(s, start, n))
         {
-            return Err(Error::other(format!(
-                "expected exact archive range, got {}",
-                response.status()
-            )));
+            return Err((
+                false,
+                None,
+                Error::other(format!("expected exact archive range, got {status}")),
+            ));
         }
+        let mut response = response;
         let mut body = Vec::with_capacity(n);
-        let begin = Instant::now();
         while let Some(bytes) = response
             .chunk()
             .await
-            .map_err(|_| Error::other("archive read failed"))?
+            .map_err(|_| (true, None, Error::other("archive read failed")))?
         {
             if bytes.len() > n - body.len() {
-                return Err(Error::other("unexpected bytes"));
+                return Err((false, None, Error::other("unexpected bytes")));
             }
+            let len = bytes.len();
             body.extend(bytes);
-            if self.rate > 0 {
-                let target = Duration::from_secs_f64(body.len() as f64 / self.rate as f64);
-                if target > begin.elapsed() + Duration::from_millis(32) {
-                    sleep(target.saturating_sub(begin.elapsed())).await;
-                }
+            let wait = self.inner.pacer.reserve(len);
+            if wait > Duration::from_millis(16) {
+                self.sleep_checked(wait)
+                    .await
+                    .map_err(|e| (false, None, e))?;
+            } else {
+                self.check().map_err(|e| (false, None, e))?;
             }
-            self.check()?;
         }
         if body.len() != n {
-            return Err(Error::other("short archive range"));
+            return Err((true, None, Error::other("short archive range")));
         }
         Ok(body)
     }

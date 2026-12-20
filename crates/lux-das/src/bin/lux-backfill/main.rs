@@ -1,5 +1,8 @@
 //! Offline archive writer. Never opens a serving socket.
+mod crc64;
+mod fast_scan;
 mod jetstreamer;
+mod pipeline;
 mod project;
 mod stream;
 #[cfg(test)]
@@ -12,8 +15,9 @@ use lux_das::{
     archive::{Archive, signatures},
     source::Source,
 };
-use std::collections::BTreeSet;
+use pipeline::Batch;
 use std::{
+    collections::BTreeSet,
     io::{Error, Result, Write},
     path::PathBuf,
     time::Instant,
@@ -21,9 +25,8 @@ use std::{
 use transport::Reader;
 
 const EPOCH: u64 = 432_000;
-const INDEX_WINDOW: u64 = 4096;
-const SOFT_BYTES: u64 = 8 << 20;
-const MAX_SLOT: u32 = 32 << 20;
+const SELECT_WINDOW: u64 = 4096;
+const RAW_WINDOW: u64 = 16_384;
 
 #[derive(Parser)]
 #[command(
@@ -32,7 +35,7 @@ const MAX_SLOT: u32 = 32 << 20;
     about = "Stage Bubblegum history from selected blocks or a finalized program stream"
 )]
 struct Options {
-    /// Standard finalized Solana RPC for the live tree census.
+    /// Standard finalized Solana RPC (or comma-separated list) for census and optional slot selection.
     #[arg(long, env = "LUX_DAS_RPC", hide_env_values = true)]
     rpc: String,
     #[arg(long)]
@@ -67,6 +70,12 @@ struct Options {
     /// Reuse cached finalized tree census in SQLite for up to this many seconds (0 disables).
     #[arg(long, default_value_t = 21600)]
     census_ttl_secs: u64,
+    /// Concurrent Old Faithful HTTP range fetches.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=16))]
+    concurrency: u8,
+    /// Parallel CPU block decode worker threads.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=8))]
+    workers: u8,
 }
 
 fn mask(base: u64, records: &mut [u8], slots: &BTreeSet<u64>) -> Result<()> {
@@ -86,76 +95,23 @@ fn mask(base: u64, records: &mut [u8], slots: &BTreeSet<u64>) -> Result<()> {
     Ok(())
 }
 
-struct Batch {
-    start: u64,
-    end: u64,
-    offset: u64,
-    bytes: usize,
-    blocks: Vec<(u64, usize)>,
-}
-impl Batch {
-    fn plan(start: u64, records: &[u8]) -> Result<Self> {
-        let mut b = Self {
-            start,
-            end: start,
-            offset: 0,
-            bytes: 0,
-            blocks: vec![],
-        };
-        for i in 0..records.len() / 12 {
-            if let Some((offset, n)) = jetstreamer::range(records, i)? {
-                if n > MAX_SLOT {
-                    return Err(Error::other("archive slot exceeds limit"));
-                }
-                if b.bytes == 0 {
-                    b.offset = offset;
-                } else if b.offset.checked_add(b.bytes as u64) != Some(offset)
-                    || b.bytes as u64 + u64::from(n) > SOFT_BYTES
-                {
-                    break;
-                }
-                b.blocks.push((b.end, n as usize));
-                b.bytes += n as usize;
-            }
-            b.end += 1;
-        }
-        if b.end == start {
-            return Err(Error::other("empty slot index"));
-        }
-        Ok(b)
-    }
-
-    async fn stage(&self, reader: &Reader, db: &mut Archive) -> Result<u64> {
-        let mut jsonl = Vec::new();
-        let mut scanned = 0;
-        if self.bytes != 0 {
-            let bytes = reader
-                .read(self.start / EPOCH, false, self.offset, self.bytes)
-                .await?;
-            let mut cursor = 0;
-            for &(slot, n) in &self.blocks {
-                reader.check()?;
-                scanned += jetstreamer::decode(slot, &bytes[cursor..cursor + n], &mut jsonl)
-                    .map_err(|e| Error::other(format!("slot {slot}: {e}")))?;
-                cursor += n;
-            }
-        }
-        reader.check()?;
-        db.commit(
-            self.start,
-            self.end,
-            self.blocks.len() as u64,
-            self.bytes as u64,
-            &jsonl,
-        )
-        .map_err(Error::other)?;
-        Ok(scanned)
-    }
-}
-
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     let opts = Options::parse();
+    let rt = if opts.concurrency <= 1 && opts.workers <= 1 {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+    } else {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(usize::from(opts.workers).max(1))
+            .enable_all()
+            .build()?
+    };
+    rt.block_on(run(opts))
+}
+
+async fn run(opts: Options) -> Result<()> {
     let start = Instant::now();
     if opts.max_mib == 0
         || opts.max_mib >= (1 << 24)
@@ -238,6 +194,11 @@ async fn main() -> Result<()> {
         db.verify_prefix(&opts.rpc).await.map_err(Error::other)?;
         report(&db, scanned)?;
     }
+    let window_slots = if opts.select_slots {
+        SELECT_WINDOW
+    } else {
+        RAW_WINDOW
+    };
     while db.next_slot() < until && !expired() {
         let base = db.next_slot();
         let index = base % EPOCH;
@@ -267,7 +228,7 @@ async fn main() -> Result<()> {
             .await?;
             continue;
         }
-        let mut count = (EPOCH - index).min(until - base).min(INDEX_WINDOW);
+        let mut count = (EPOCH - index).min(until - base).min(window_slots);
         let mut selected = None;
         if opts.select_slots {
             let (end, slots) =
@@ -281,12 +242,23 @@ async fn main() -> Result<()> {
         if let Some(slots) = selected {
             mask(base, &mut records, &slots)?;
         }
-        while db.next_slot() < base + count && !expired() {
-            let i = (db.next_slot() - base) as usize;
-            let batch = Batch::plan(db.next_slot(), &records[i * 12..])?;
-            scanned += batch.stage(&reader, &mut db).await?;
-            report(&db, scanned)?;
-        }
+        let batches = Batch::plan_all(db.next_slot(), base, &records)?;
+        pipeline::run(
+            &reader,
+            base / EPOCH,
+            batches,
+            usize::from(opts.concurrency),
+            usize::from(opts.workers),
+            |d| {
+                reader.check()?;
+                db.commit(d.start, d.end, d.blocks, d.bytes, &d.jsonl)
+                    .map_err(Error::other)?;
+                scanned += d.scanned;
+                report(&db, scanned)?;
+                Ok(!expired())
+            },
+        )
+        .await?;
     }
     Ok(())
 }

@@ -201,24 +201,10 @@ impl<'a> Frame<'a> {
         }
         check(self.total.is_none_or(|n| n == 1 + visited.len() as u64))?;
         if let Some(h) = self.hash {
-            check(checksum(&data, h))?;
+            check(crate::crc64::verify(&data, h))?;
         }
         Ok(data)
     }
-}
-
-// Jetstreamer accepts Go's ISO CRC64 and the earlier FNV-1a checksum.
-fn checksum(data: &[u8], h: u64) -> bool {
-    let mut crc = !0u64;
-    let mut fnv = 0xcbf29ce484222325u64;
-    for &b in data {
-        fnv = (fnv ^ u64::from(b)).wrapping_mul(0x100000001b3);
-        crc ^= u64::from(b);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ if crc & 1 == 1 { 0xd800000000000000 } else { 0 };
-        }
-    }
-    !crc == h || fnv == h
 }
 
 pub fn decode(slot: u64, bytes: &[u8], jsonl: &mut Vec<u8>) -> Result<u64> {

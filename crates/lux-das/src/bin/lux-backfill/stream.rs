@@ -134,7 +134,7 @@ pub async fn read(
 ) -> Result<()> {
     let end = until.min(start + 1024);
     reader.check()?;
-    let request = reader.client.post(url.clone()).json(&query(start, end));
+    let request = reader.client().post(url.clone()).json(&query(start, end));
     let mut response = request
         .send()
         .await
@@ -160,7 +160,7 @@ pub async fn read(
     {
         reader.check()?;
         consumed += chunk.len() as u64;
-        let target = Duration::from_secs_f64(consumed as f64 / reader.rate as f64);
+        let target = Duration::from_secs_f64(consumed as f64 / reader.rate().max(1) as f64);
         if target > begin.elapsed() + Duration::from_millis(32) {
             tokio::time::sleep(target.saturating_sub(begin.elapsed())).await;
         }

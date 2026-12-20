@@ -187,6 +187,9 @@ pub fn project(slot: u64, raw: &[u8], meta: &[u8]) -> io::Result<Option<Value>> 
     if raw.len() > lux_wire::tx::max_tx_wire_size(raw) {
         return Err(invalid());
     }
+    if crate::fast_scan::can_skip(raw, &BUBBLEGUM) {
+        return Ok(None);
+    }
     let tx = decode_versioned_tx(raw).map_err(|_| invalid())?;
     if tx.raw_bytes.len() != raw.len()
         || tx.signatures.is_empty()
