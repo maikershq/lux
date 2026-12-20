@@ -16,7 +16,7 @@ use std::{
 use tokio::time::sleep;
 
 const MAX_RETRIES: usize = 6;
-const POOL_CLIENTS: usize = 4;
+const POOL_CLIENTS: usize = 12;
 
 pub fn matches_range(s: &str, start: u64, bytes: usize) -> bool {
     let Some((ends, size)) = s.split_once('/') else {
