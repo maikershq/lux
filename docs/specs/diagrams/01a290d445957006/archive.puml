@@ -14,13 +14,19 @@ skinparam database {
 }
 rectangle "Finalized tree census\nStandard Solana RPC" as census
 rectangle "Optional sparse prefix\nFind candidate slots" as seed
-rectangle "Contiguous range\nResume at next slot" as follow
+rectangle "Raw scan\nContiguous cursor" as follow
+rectangle "Candidate cursor\nRPC signature windows" as sparse
+rectangle "Candidate cursor\nFiltered instruction stream" as stream
 rectangle "Jetstreamer reader\nOld Faithful index + CAR ranges" as archive
 rectangle "Check links and block\nSelect Bubblegum transactions" as filter
 database "SQLite\nLeaf changes and checkpoints" as db
 rectangle "Lux DAS\nRecheck active roots before serving" as serve
 census -down-> seed : Earlier trees
-census -down-> follow : Main range
+census -down-> follow
+census -down-> sparse
+census -down-> stream
+sparse -down-> archive : Matching slots
+stream -down-> db : Ordered calls
 seed -down-> archive
 follow -down-> archive
 archive -down-> filter

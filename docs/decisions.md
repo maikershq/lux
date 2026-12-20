@@ -91,3 +91,7 @@ The [backfill design](specs/01a290b8bb247729-compact-backfill.md) keeps one late
 ## 2026-12-20 — Run historical extraction in a separate process
 
 The [archive worker](specs/01a290d445957006-archive-backfill.md) uses the MIT-licensed Jetstreamer reader subset and existing Lux codecs. Keeping the full plugin runner outside the serving process avoids its ledger and runtime dependencies. Use targeted slots only when all earlier active trees agree with their finalized sequences and roots. Preserve the contiguous cursor independently of RPC pagination. The [archive measurements](stories/01a290d445957023-archive-benchmarks.md) show that targeted replay can eliminate large transfers in sparse periods. Dense periods still require scanning and filtering. Revisit the range reader if the mirror changes its index or wire format.
+
+## Selective historical replay
+
+Use [finalized signature windows or an authorized instruction stream](specs/01a290d445957006-archive-backfill.md#skip-unrelated-history) to avoid transferring unrelated blocks. Keep a separate durable candidate cursor. Selection never attests to complete raw history. Request every header to detect skipped records, preserve the last linked hash in the same commit, and keep the live sequence and root gates. A service that omits an invocation within an intact block can still leave a gap. [Compare coverage with full reads](stories/01a290d445957023-archive-benchmarks.md#selective-replay) before relying on any new source. No additional library, provider default or automated publication.

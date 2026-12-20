@@ -132,3 +132,59 @@ fn rejects_excess_detached_frames_before_staging() {
     slot.extend(section(&[0x85, 2, 7, 0x80, 0x80, 0x80]));
     assert!(jetstreamer::decode(7, &slot, &mut Vec::new()).is_err());
 }
+
+#[test]
+fn selects_only_confirmed_slots_and_rejects_a_missing_record() {
+    let mut records = vec![0; 4 * 12];
+    for i in [0, 1, 3] {
+        let row = &mut records[i * 12..(i + 1) * 12];
+        row[..8].copy_from_slice(&(100 + i as u64 * 5).to_le_bytes());
+        row[8..].copy_from_slice(&5_u32.to_le_bytes());
+    }
+    assert!(mask(100, &mut records.clone(), &[102].into()).is_err());
+    mask(100, &mut records, &[101, 103].into()).unwrap();
+    let b = Batch::plan(100, &records).unwrap();
+    assert_eq!((b.offset, b.bytes, b.end), (105, 5, 103));
+    assert_eq!(b.blocks, vec![(101, 5)]);
+    assert_eq!(
+        Batch::plan(103, &records[36..]).unwrap().blocks,
+        vec![(103, 5)]
+    );
+}
+
+#[test]
+fn stream_disallows_bad_credentials_and_truncated_blocks() {
+    use super::stream::*;
+    assert!(endpoint("http://example.org/stream").is_err());
+    assert!(endpoint("https://user@example.org/stream").is_err());
+    assert!(endpoint("https://example.org/stream?key=value").is_err());
+    assert!(endpoint("https://example.org/finalized-stream").is_ok());
+    let line = |slot: u64, parent: u64| {
+        format!(
+            "{}\n",
+            serde_json::json!({"header":{"number":slot,
+        "hash":"11111111111111111111111111111111","parentNumber":parent,"parentHash":"11111111111111111111111111111111"}})
+        )
+    };
+    let good = line(12, 10) + &line(14, 12);
+    let batch = parse(good.as_bytes(), 11, 15, None).unwrap();
+    assert_eq!(batch.end, 15);
+    assert_eq!(batch.scanned, 0);
+    for bad in [
+        String::new(),
+        line(10, 9),
+        line(15, 9),
+        line(13, 10) + &line(13, 10),
+        line(13, 10) + &line(12, 10),
+        good.trim_end().to_string(),
+        line(12, 10) + "{\n",
+        // Slot 13 cannot vanish when slot 14 names it as parent.
+        line(12, 10) + &line(14, 13),
+        line(14, 13),
+        line(12, 10) + &line(14, 11),
+    ] {
+        assert!(parse(bad.as_bytes(), 11, 15, None).is_err());
+    }
+    assert!(parse(line(14, 12).as_bytes(), 13, 15, Some("wrong")).is_err());
+    assert!(parse(line(14, 12).as_bytes(), 13, 15, Some(&batch.hash)).is_ok());
+}

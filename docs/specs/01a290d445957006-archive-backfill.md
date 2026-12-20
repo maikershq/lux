@@ -16,6 +16,14 @@ Build a separate resumable archive worker for the [compact index](01a290b8bb2477
 - Deploy separately from the reader. Enforce a total disk budget, keep space for recovery, run only with spare host capacity and pause on pressure or missing telemetry. Never change any unrelated service or data.
 - Report actual archive bytes, slots, matching transactions, changes, wall time, memory, constraints and remaining coverage. Verify recovery after interruption and avoid projecting end-to-end throughput from synthetic SQLite measurements.
 
+## Selective replay
+
+Avoid downloading every CAR. Keep the existing raw cursor independent. A second cursor starts at the completed raw boundary and records candidate coverage only. Either selector can resume there. Only live root and sequence verification can authorize serving. A stale, incomplete or filtered upstream can omit events even when transport succeeds.
+
+- For ordinary finalized RPC, anchor a bounded interval with a block signature above it. Walk Bubblegum signatures backward across its lower edge. Require successful candidates to have a real slot range. Read those slots with the existing Jetstreamer subset. Fail closed on a missing lower boundary, invalid order or broken pagination.
+- For an authorized program index, request finalized Bubblegum invocations, their descendants, transaction result and signatures. Keep instruction path order, real accounts and original data. Advance only through complete ordered block records. Reject malformed or oversized responses. Never silently switch to a chain scan.
+- Keep one writer, the existing memory and disk limits and revocable permit. Benchmark against the same slots with both V1 and V2. Check missing boundaries, interrupted import, retry, stale permits, empty windows, dense traffic and partial coverage. Use measured changes per second and active duty fraction to assess a multiweek target.
+
 ## Run
 
 Build the optional writer separately. Give it its own SQLite file. The process holds an exclusive lock, so never point it at a running reader's database.
@@ -36,9 +44,20 @@ target/release/lux-backfill --index-db ./history.db --max-mib "$MAIN_FILE_MIB" \
 
 Set `MAIN_FILE_MIB` to your file budget in MiB. Leave additional space for the journal and backups. Without `--until` the run targets the earlier of two finalized census slots, exclusive. Some recent epochs may be unavailable. Retry later using the same index. The writer does not contact a DAS provider.
 
+### Skip unrelated history
+
+Keep the same database, origin, prefix and budget. Add **one** option to the command above.
+
+- `--select-slots` uses standard finalized [signature history](https://solana.com/docs/rpc/http/getsignaturesforaddress) and Old Faithful. No new endpoint. Read up to 4,096 positions per window. Anchor with the first signature of the first produced block at or above the exclusive end. The [selector](../../crates/lux-das/src/archive/signatures.rs) follows up to six 1,000-row pages backward, including every page that splits a slot. If they do not cross below the start, shrink the window and re-anchor. An exhausted or malformed page stops the worker. Fetch complete CAR blocks only at successful candidate slots. A dense window may still need every block.
+- `--program-stream "$ENDPOINT"` uses a compatible [Solana finalized stream](https://docs.sqd.dev/en/portal/solana/api) instead of reading CAR bodies. Prefer the `LUX_DAS_PROGRAM_STREAM` environment variable for a private URL. Supply a trusted HTTPS endpoint ending in `/finalized-stream` without credentials in the authority, query parameters, redirects or fragments. Check production rights and allowance before enabling. No endpoint is bundled.
+
+The [program query](../../crates/lux-das/src/bin/lux-backfill/stream.rs) requests every produced block header over up to 1,024 slots and only Bubblegum instructions with descendants and parent transaction fields. Check parent slot and hash links, including across saved checkpoints. [Reconstruct each invocation](../../crates/lux-das/src/bin/lux-backfill/project.rs) at its relative call depth. Preserve account order, instruction data and signatures. Drain complete lines in bounded groups. Reject empty, truncated, oversized or unlinked results. Resume one slot after the last accepted block, even if the request asked for more. If a custom end leaves only skipped slots, extend it through the next produced block.
+
+A header chain can reveal dropped blocks. It cannot prove the source included every instruction. Keep raw replay available for diagnosis, and check finalized roots and sequence coverage before promotion. On overload, back off and retry the same command. No automatic fallback to a paid feed or full scan. See [measurements and remaining limits](../stories/01a290d445957023-archive-benchmarks.md#selective-replay).
+
 ## How to read the checkpoints
 
-Use this diagram to distinguish earlier trees reconstructed from targeted slots from a contiguous forward scan. [Diagram source](diagrams/01a290d445957006/archive.puml).
+Use this diagram to distinguish earlier trees reconstructed from targeted slots from a contiguous forward scan and selective replay. [Diagram source](diagrams/01a290d445957006/archive.puml).
 
 ![Targeted blocks and continuous streaming converge on one verified import path](diagrams/01a290d445957006/archive.svg)
 
@@ -46,7 +65,8 @@ Use this diagram to distinguish earlier trees reconstructed from targeted slots 
 2. Resolve a window of 12-byte slot records. A zero length is the mirror's skipped-slot signal. Combine contiguous byte ranges up to 8 MiB, allowing a single block up to 32 MiB. Require exact HTTP 206 responses. Check each node digest, frame links, transaction and entry references, slot and block boundary. This checks internal consistency. Finality and the archive inventory still require trusted sources.
 3. [Project successful Bubblegum invocations](../../crates/lux-das/src/bin/lux-backfill/transaction.rs), including lookup-table accounts and inner instructions. Decode bounded metadata, preserve original instruction bytes and feed matching transactions to the same [importer](../../crates/lux-das/src/import.rs) used for JSON Lines. Raw blocks and intermediate JSON stay in memory. The database preserves the DAS projection, not a byte-for-byte archive of all Solana transactions.
 4. Save the [next slot](../../crates/lux-das/src/archive.rs) after all contributing writes succeed. An interruption can leave staged changes ahead of the checkpoint. Replaying a range deduplicates those sequences. There is no automatic skip on an unavailable index, truncated block, malformed candidate or failed write.
-5. The writer prints JSON progress. `seedBlocks` and `seedBytes` describe targeted reads. `prefixVerifiedTrees` is the number checked when the prefix completed. `next` is the first unscanned contiguous slot. `blocks`, `bytes`, `transactions` and `events` cover that forward scan. `staged` counts newly inserted sequences including seed work. `runTransactionsScanned` resets on restart. The staged count can include other trees in the same blocks. It does not measure live proof coverage.
+5. For selective replay, both input options share `selected.next`, initially at the raw boundary. `selected.blocks` counts downloaded candidate blocks or streamed headers. `selected.bytes` counts CAR or stream payload. The raw `next` stays independent. Switching to raw replay can therefore re-read a selected interval safely.
+6. The writer prints JSON progress. `seedBlocks` and `seedBytes` describe targeted reads. `prefixVerifiedTrees` is the number checked when the prefix completed. `next` is the first unscanned contiguous slot. `blocks`, `bytes`, `transactions` and `events` cover that forward scan. `staged` counts newly inserted sequences including seed work. `runTransactionsScanned` resets on restart. The staged count can include other trees in the same blocks. It does not measure live proof coverage.
 
 ## Recovery and serving
 

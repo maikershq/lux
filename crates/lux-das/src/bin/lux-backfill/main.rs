@@ -1,12 +1,15 @@
 //! Offline archive writer. Never opens a serving socket.
 mod jetstreamer;
+mod project;
+mod stream;
 #[cfg(test)]
 mod tests;
 mod transaction;
 mod transport;
 
 use clap::Parser;
-use lux_das::archive::Archive;
+use lux_das::archive::{Archive, signatures};
+use std::collections::BTreeSet;
 use std::{
     io::{Error, Result, Write},
     path::PathBuf,
@@ -23,7 +26,7 @@ const MAX_SLOT: u32 = 32 << 20;
 #[command(
     name = "lux-backfill",
     version,
-    about = "Stage verified Old Faithful blocks into a Lux DAS index"
+    about = "Stage Bubblegum history from selected blocks or a finalized program stream"
 )]
 struct Options {
     /// Standard finalized Solana RPC for the live tree census.
@@ -37,6 +40,12 @@ struct Options {
     /// Reconstruct and verify all earlier active trees before the contiguous scan.
     #[arg(long)]
     sparse_prefix: bool,
+    /// Locate candidate CAR slots via finalized Solana signature history.
+    #[arg(long, conflicts_with = "program_stream")]
+    select_slots: bool,
+    /// Authorized Solana finalized-stream URL. Only Bubblegum calls and descendants.
+    #[arg(long, env = "LUX_DAS_PROGRAM_STREAM", hide_env_values = true)]
+    program_stream: Option<String>,
     /// Exclusive end. Defaults to the earlier finalized census slot.
     #[arg(long)]
     until: Option<u64>,
@@ -52,6 +61,23 @@ struct Options {
     /// Approximate maximum archive payload per second in KiB.
     #[arg(long,default_value_t=4096,value_parser=clap::value_parser!(u64).range(512..=1048576))]
     kib_per_sec: u64,
+}
+
+fn mask(base: u64, records: &mut [u8], slots: &BTreeSet<u64>) -> Result<()> {
+    for &slot in slots {
+        let i = slot
+            .checked_sub(base)
+            .ok_or_else(|| Error::other("slot outside selection"))?;
+        if jetstreamer::range(records, i as usize)?.is_none() {
+            return Err(Error::other("candidate missing from slot index"));
+        }
+    }
+    for (i, r) in records.as_chunks_mut::<12>().0.iter_mut().enumerate() {
+        if !slots.contains(&(base + i as u64)) {
+            r.fill(0)
+        }
+    }
+    Ok(())
 }
 
 struct Batch {
@@ -154,6 +180,14 @@ async fn main() -> Result<()> {
     if until > floor + 1 {
         return Err(Error::other("range beyond finalized inventory"));
     }
+    let stream = opts
+        .program_stream
+        .as_deref()
+        .map(stream::endpoint)
+        .transpose()?;
+    if opts.select_slots || stream.is_some() {
+        db.select().map_err(Error::other)?;
+    }
     let first = db.next_slot();
     let mut scanned = 0;
     let report = |db: &Archive, scanned: u64| -> Result<()> {
@@ -190,10 +224,46 @@ async fn main() -> Result<()> {
     while db.next_slot() < until && !expired() {
         let base = db.next_slot();
         let index = base % EPOCH;
-        let count = (EPOCH - index).min(until - base).min(INDEX_WINDOW);
-        let records = reader
+        if let Some(ref url) = stream {
+            stream::read(
+                &reader,
+                url,
+                base,
+                until,
+                db.selection_tip().map_err(Error::other)?,
+                |batch| {
+                    reader.check()?;
+                    db.commit_linked(
+                        db.next_slot(),
+                        batch.end,
+                        batch.blocks,
+                        batch.bytes,
+                        &batch.jsonl,
+                        Some(&batch.hash),
+                    )
+                    .map_err(Error::other)?;
+                    scanned += batch.scanned;
+                    report(&db, scanned)?;
+                    Ok(!expired())
+                },
+            )
+            .await?;
+            continue;
+        }
+        let mut count = (EPOCH - index).min(until - base).min(INDEX_WINDOW);
+        let mut selected = None;
+        if opts.select_slots {
+            let (end, slots) =
+                signatures::locate(&opts.rpc, base, base + count, || reader.check()).await?;
+            count = end - base;
+            selected = Some(slots);
+        }
+        let mut records = reader
             .read(base / EPOCH, true, index * 12, (12 * count) as usize)
             .await?;
+        if let Some(slots) = selected {
+            mask(base, &mut records, &slots)?;
+        }
         while db.next_slot() < base + count && !expired() {
             let i = (db.next_slot() - base) as usize;
             let batch = Batch::plan(db.next_slot(), &records[i * 12..])?;

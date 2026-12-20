@@ -24,9 +24,9 @@ pub fn matches_range(s: &str, start: u64, bytes: usize) -> bool {
 }
 
 pub struct Reader {
-    client: Client,
+    pub(super) client: Client,
     permit: Option<PathBuf>,
-    rate: u64,
+    pub(super) rate: u64,
 }
 
 impl Reader {

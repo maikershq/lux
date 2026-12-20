@@ -38,3 +38,37 @@ On Windows x86-64, a separate copy of the same closed seed resumed at 182722292.
 - Changing SQLite temporary storage after creating temporary tables discarded the serving-set table during development. The final implementation keeps the connection's original temporary storage mode. A separate process-wide SQLite heap ceiling and disabled cache spilling bound dirty-page memory. Set the main-file budget below the total disk allowance. Temporary files, recovery journals and snapshots require their own headroom.
 
 **Limitations.** Slot ranges and the archive itself are external data sources. CID checks cannot establish that the mirror indexed every transaction. Live comparison against finalized sequence numbers and roots remains required before publication. Source scans, USB contention and sparse change density can dominate time. Monitor actual slot advancement, transferred bytes and verified coverage separately.
+
+## Selective replay
+
+**A dense sample reached 543 changes/s. Full-history throughput remains unknown.** These tests compare [the two selectors](../specs/01a290d445957006-archive-backfill.md#skip-unrelated-history) against raw reads. Same Apple M4 Max and macOS, December 20, 2026, 01:01:22–01:07:30 UTC. Release build with LTO off and 16 codegen units. Each result is one successful process including the census, measured with `/usr/bin/time -l`. Bytes count CAR bodies or uncompressed stream records. RPC, index and HTTP overhead and failed requests are separate.
+
+| Slot positions | Input | Blocks or headers | Payload bytes | Changes | Wall s | Peak RSS bytes |
+|---|---|---:|---:|---:|---:|---:|
+| 182722292–182722419 | Raw CAR | 127 | 191,698,173 | 175 | 51.38 | 59,506,688 |
+| Same | RPC-selected CAR | 39 | 62,597,122 | 175 | 18.28 | 52,248,576 |
+| Same | Filtered instructions | 127 | 676,731 | 175 | 1.38 | 35,307,520 |
+| 250999932–250999999 | Raw CAR | 68 | 77,783,624 | 1,032 | 23.40 | 56,524,800 |
+| Same | Filtered instructions | 68 | 3,904,346 | 1,032 | 1.90 | 40,402,944 |
+| 182722420–182730611 | RPC-selected CAR | 3 | 5,709,495 | 3 | 5.06 | 37,257,216 |
+
+Run from the root with a closed copy of the seed above for each early comparison. For the dense case start with a fresh file, omit `--sparse-prefix` and use the exact start and exclusive end below. Use no selector for raw reads, `--select-slots` for standard RPC or set `LUX_DAS_PROGRAM_STREAM` for a permitted [finalized stream](https://docs.sqd.dev/en/portal/solana/api). Never pass both selectors.
+
+```bash
+export LUX_DAS_RPC=https://api.mainnet-beta.solana.com
+/usr/bin/time -l target/release/lux-backfill --index-db early-copy.db --max-mib 256 \
+  --kib-per-sec 4096 --from 182722276 --sparse-prefix --until 182722420 --select-slots
+/usr/bin/time -l target/release/lux-backfill --index-db dense.db --max-mib 256 \
+  --kib-per-sec 4096 --from 250999932 --until 251000000
+```
+
+- **Parity** — SQLite `PRAGMA integrity_check` returned `ok`. Attach the closed raw reference and compare `leaf`, `node` and `pending` joined to `tree` by `t` with `EXCEPT` in both directions. Zero differing rows in each paired test, including all 1,032 dense leaves. Single-slot stream and CAR reads also matched at 456616104 (71 V1 changes) and 478750717 (one V2 change).
+- **Sparse interval** — Resume a closed raw checkpoint at 182722420 with the same origin and `--until 182730612 --select-slots`. The three changes already existed from seeding. Summing the 8,192 corresponding slot index lengths gave 11,739,322,499 CAR bytes. The optimization avoided almost all that input. In contrast, the dense interval had successful mentions in every slot. Slot selection alone cannot guarantee a short completion time.
+- **Failure** — Evaluation requests sometimes returned HTTP 529. One such run at 01:06:44 left the dense checkpoint at 250999932. Retrying at 01:07:25 succeeded. Restarting the early filtered file with `--until 182722425` linked five more headers, retained 520 staged changes and left raw `next` at 182722292. Tests also remove a middle block and split a record across a failed checkpoint.
+- **Capacity** — The dense-run census reported 1,192,448,028 target changes. Dividing by 28 days gives **493 changes/s continuously**, or 986/s at half duty. At the dense sample's 3,904,346 bytes per 1,032 changes, equivalent input would be about 4.51 TB streamed, distinct from disk usage. Neither that mix nor the 1.90-second success establishes a sustained rate. Budget for gaps, retries, disk contention, new history and verification.
+
+### Source selection
+
+[The SQD announcement](https://x.com/helloSQD/status/1989378543818776911) and [Triton's ledger guide](https://x.com/triton_one/status/2079514824057270644) led to two different access patterns. [SQD's query engine](https://github.com/subsquid/sqd-query-engine) sorts instruction groups by program and can skip unrelated groups. [Jetstreamer](https://github.com/anza-xyz/jetstreamer) supports direct reads once a slot is known. [LinkXplore](https://arxiv.org/abs/2511.13318) discusses affordable extraction and decoding. It supplies neither a Solana dataset nor a throughput guarantee. No external DAS API, source code from the query engine or new runtime dependency is needed.
+
+The public SQD endpoint was used for evaluation only. [Its published plans](https://sqd.dev/pricing/) restrict production use and measure volume before compression. Require an authorized source with adequate volume before scheduling that mode. With standard RPC, monitor `selected.next`, `selected.bytes`, `staged` and wall time. Confirm serving coverage independently.
