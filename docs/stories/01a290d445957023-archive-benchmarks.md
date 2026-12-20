@@ -72,3 +72,12 @@ export LUX_DAS_RPC=https://api.mainnet-beta.solana.com
 [The SQD announcement](https://x.com/helloSQD/status/1989378543818776911) and [Triton's ledger guide](https://x.com/triton_one/status/2079514824057270644) led to two different access patterns. [SQD's query engine](https://github.com/subsquid/sqd-query-engine) sorts instruction groups by program and can skip unrelated groups. [Jetstreamer](https://github.com/anza-xyz/jetstreamer) supports direct reads once a slot is known. [LinkXplore](https://arxiv.org/abs/2511.13318) discusses affordable extraction and decoding. It supplies neither a Solana dataset nor a throughput guarantee. No external DAS API, source code from the query engine or new runtime dependency is needed.
 
 The public SQD endpoint was used for evaluation only. [Its published plans](https://sqd.dev/pricing/) restrict production use and measure volume before compression. Require an authorized source with adequate volume before scheduling that mode. With standard RPC, monitor `selected.next`, `selected.bytes`, `staged` and wall time. Confirm serving coverage independently.
+
+### Empty epoch boundary
+
+On the same Mac at 01:11:10 UTC, a restart at 182732118 stopped at the epoch boundary before transferring any CAR payload. Finalized `getBlock` with `transactionDetails=signatures` returned a valid empty array at 182736000, followed by 932 signatures at 182736001. Using the latter as the upper anchor preserves every position in the requested interval. At 01:12:04–01:12:10 the fixed worker completed the following command on the same checkpoint in 5.53 seconds. It reached `selected.next=182736214`, downloaded zero CAR bodies and kept the raw cursor unchanged. Malformed or absent signature arrays still stop the worker.
+
+```bash
+/usr/bin/time -l target/release/lux-backfill --index-db boundary.db --max-mib 256 \
+  --kib-per-sec 4096 --from 182732118 --until 182736214 --select-slots --seconds 25
+```

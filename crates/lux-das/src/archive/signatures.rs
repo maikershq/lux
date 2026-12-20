@@ -20,6 +20,17 @@ fn signature(v: &Value) -> Result<Signature> {
         .ok_or_else(invalid)
 }
 
+// Epoch transitions can produce a real block without transactions. A
+// missing or malformed response is never evidence of an empty block.
+fn anchor_signature(block: &Value) -> Result<Option<Signature>> {
+    block["signatures"]
+        .as_array()
+        .ok_or_else(invalid)?
+        .first()
+        .map(signature)
+        .transpose()
+}
+
 struct Window {
     start: u64,
     end: u64,
@@ -96,23 +107,40 @@ pub async fn locate(
         check()?;
         let slots = call(
             "getBlocksWithLimit",
-            json!([end,1,{"commitment":"finalized"}]),
+            json!([end,16,{"commitment":"finalized"}]),
             2048,
         )
         .await?;
-        let anchor = slots[0]
-            .as_u64()
-            .filter(|&s| s >= end && s - end <= 4096)
-            .ok_or_else(invalid)?;
-        check()?;
-        let block = call(
-            "getBlock",
-            json!([anchor,{"transactionDetails":"signatures","rewards":false,
-          "maxSupportedTransactionVersion":0,"commitment":"finalized"}]),
-            2 << 20,
-        )
-        .await?;
-        let mut before = signature(&block["signatures"][0])?;
+        let mut found = None;
+        let mut previous = end - 1;
+        for slot in slots
+            .as_array()
+            .filter(|s| s.len() <= 16)
+            .ok_or_else(invalid)?
+        {
+            let anchor = slot
+                .as_u64()
+                .filter(|&s| s > previous && s - end <= 4096)
+                .ok_or_else(invalid)?;
+            if previous >= end {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+            }
+            check()?;
+            let block = call(
+                "getBlock",
+                json!([anchor,{"transactionDetails":"signatures","rewards":false,
+                        "maxSupportedTransactionVersion":0,"commitment":"finalized"}]),
+                2 << 20,
+            )
+            .await?;
+            if let Some(sig) = anchor_signature(&block)? {
+                found = Some((anchor, sig));
+                break;
+            }
+            previous = anchor;
+        }
+        let (anchor, mut before) =
+            found.ok_or_else(|| Error::other("no signed block above candidate range"))?;
         let mut window = Window::new(start, end, anchor);
         window.seen.insert(before.0);
         for _ in 0..6 {
@@ -144,6 +172,28 @@ mod tests {
     use super::*;
     fn row(slot: u64, n: u8) -> Value {
         json!({"slot":slot,"signature":bs58::encode([n;64]).into_string(),"err":null,"confirmationStatus":"finalized"})
+    }
+
+    #[test]
+    fn only_a_well_formed_empty_block_can_defer_the_anchor() {
+        let signed = Signature([42; 64]);
+        assert!(
+            anchor_signature(&json!({"signatures":[]}))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            anchor_signature(&json!({"signatures":[signed]})).unwrap(),
+            Some(signed)
+        );
+        for v in [
+            Value::Null,
+            json!({}),
+            json!({"signatures":null}),
+            json!({"signatures":["invalid"]}),
+        ] {
+            assert!(anchor_signature(&v).is_err());
+        }
     }
 
     #[test]

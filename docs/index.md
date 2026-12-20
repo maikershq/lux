@@ -27,7 +27,7 @@ Start with the [RPC proxy](../README.md#solana-rpc-proxy) or [DAS service](../RE
 
 | Document | Description |
 | --- | --- |
-| [Archive benchmark](./stories/01a290d445957023-archive-benchmarks.md) | Compare selective and full replay, throughput, fidelity and restart checks. |
+| [Archive benchmark](./stories/01a290d445957023-archive-benchmarks.md) | Compare selective and full replay, throughput, fidelity and empty epoch boundary recovery. |
 | [Backfill sizing](./stories/01a290b8bb247154-compact-backfill-validation.md) | Storage projections, proof costs, archive options and coverage checks. |
 | [Chain discovery validation](./stories/01a2906da9e9752f-chain-discovery-validation.md) | Mainnet coverage, replay and memory measurements, research and limitations. |
 | [Local replay and proof measurements](./stories/01a290491b6170ad-local-compressed-validation.md) | Mainnet cold start and recovery, sparse storage measurements and source research. |
