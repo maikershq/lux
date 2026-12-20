@@ -7,105 +7,13 @@ use std::{
     time::Duration,
 };
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
+
+pub use crate::mirror::MirrorState;
 
 const MAGIC: [u8; 4] = *b"LUXS";
 const HEADER_LEN: usize = 4 + 4 + 32;
 const MAX_FRAME_BYTES: usize = 32 << 20;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct MirrorState {
-    pub from: u64,
-    pub next: u64,
-    pub floor: u64,
-    pub blocks: u64,
-    pub bytes: u64,
-    pub transactions: u64,
-    pub events: u64,
-    pub staged: u64,
-    pub seed_blocks: u64,
-    pub seed_bytes: u64,
-    pub prefix_verified_trees: Option<u64>,
-    pub selecting: bool,
-    pub selected_next: Option<u64>,
-    pub selected_blocks: u64,
-    pub selected_bytes: u64,
-    pub selected_transactions: u64,
-    pub selected_events: u64,
-    pub tip: Option<String>,
-    pub bulk_pending: bool,
-    pub catalog: Value,
-}
-
-impl MirrorState {
-    pub fn from_status(status: &Value, selecting: bool, tip: Option<String>) -> Result<Self> {
-        let slots = &status["catalog"]["slots"];
-        let s0 = slots[0].as_u64().ok_or_else(|| Error::other("bad slots"))?;
-        let s1 = slots[1].as_u64().ok_or_else(|| Error::other("bad slots"))?;
-        let sel = &status["selected"];
-        Ok(Self {
-            from: status["from"].as_u64().unwrap_or(0),
-            next: status["next"].as_u64().unwrap_or(0),
-            floor: s0.min(s1),
-            blocks: status["blocks"].as_u64().unwrap_or(0),
-            bytes: status["bytes"].as_u64().unwrap_or(0),
-            transactions: status["transactions"].as_u64().unwrap_or(0),
-            events: status["events"].as_u64().unwrap_or(0),
-            staged: status["staged"].as_u64().unwrap_or(0),
-            seed_blocks: status["seedBlocks"].as_u64().unwrap_or(0),
-            seed_bytes: status["seedBytes"].as_u64().unwrap_or(0),
-            prefix_verified_trees: status["prefixVerifiedTrees"].as_u64(),
-            selecting,
-            selected_next: sel["next"].as_u64(),
-            selected_blocks: sel["blocks"].as_u64().unwrap_or(0),
-            selected_bytes: sel["bytes"].as_u64().unwrap_or(0),
-            selected_transactions: sel["transactions"].as_u64().unwrap_or(0),
-            selected_events: sel["events"].as_u64().unwrap_or(0),
-            tip,
-            bulk_pending: status["bulkPending"].as_bool().unwrap_or(false),
-            catalog: status["catalog"].clone(),
-        })
-    }
-
-    pub fn active_next(&self) -> u64 {
-        if self.selecting {
-            self.selected_next.unwrap_or(self.next)
-        } else {
-            self.next
-        }
-    }
-
-    pub fn to_status(&self, spool_bytes: u64, spool_batches: u64) -> Value {
-        let selected = self.selected_next.map(|next| {
-            serde_json::json!({
-                "next": next,
-                "blocks": self.selected_blocks,
-                "bytes": self.selected_bytes,
-                "transactions": self.selected_transactions,
-                "events": self.selected_events,
-            })
-        });
-        serde_json::json!({
-            "selected": selected,
-            "from": self.from,
-            "next": self.next,
-            "blocks": self.blocks,
-            "bytes": self.bytes,
-            "transactions": self.transactions,
-            "events": self.events,
-            "staged": self.staged,
-            "seedBlocks": self.seed_blocks,
-            "seedBytes": self.seed_bytes,
-            "prefixVerifiedTrees": self.prefix_verified_trees,
-            "bulkPending": self.bulk_pending,
-            "spoolBytes": spool_bytes,
-            "spoolBatches": spool_batches,
-            "catalog": self.catalog,
-        })
-    }
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct SpoolFrame {
@@ -256,7 +164,7 @@ impl Spool {
         Ok((pos, count))
     }
 
-    pub fn append(&self, frame: &SpoolFrame) -> Result<u64> {
+    pub fn append(&self, frame: &SpoolFrame, sync: bool) -> Result<u64> {
         let compressed = frame.encode()?;
         if compressed.len() > MAX_FRAME_BYTES {
             return Err(Error::other("spool frame exceeds limit"));
@@ -270,11 +178,29 @@ impl Spool {
         f.write_all(&(compressed.len() as u32).to_le_bytes())?;
         f.write_all(&digest)?;
         f.write_all(&compressed)?;
-        f.sync_data()?;
+        if sync {
+            f.sync_data()?;
+        }
         Ok(f.metadata()?.len())
     }
 
-    /// Iterate all valid frames currently in the spool, returning `(offset_after, frame)`.
+    /// Replay valid spool frames beyond `meta.active_next()` after an unclean exit
+    /// between periodic metadata snapshots.
+    pub fn catch_up_meta(&self, meta: &mut MirrorState) -> Result<u64> {
+        let mut offset = 0u64;
+        let mut count = 0u64;
+        while let Some((next_off, frame)) = self.read_next(offset)? {
+            count += 1;
+            if frame.end > meta.active_next() {
+                let txs = frame.jsonl.iter().filter(|&&b| b == b'\n').count() as u64;
+                meta.advance(frame.end, frame.blocks, frame.bytes, txs, frame.tip);
+            }
+            offset = next_off;
+        }
+        Ok(count)
+    }
+
+    /// Read the next valid frame starting at `offset`, returning `(offset_after, frame)`.
     pub fn read_next(&self, offset: u64) -> Result<Option<(u64, SpoolFrame)>> {
         let path = self.log_path();
         if !path.exists() {
@@ -383,9 +309,8 @@ mod tests {
             tip: Some("11111111111111111111111111111111".into()),
             jsonl: b"{\"slot\":22}\n".to_vec(),
         };
-        spool.append(&f1).unwrap();
-        let after_two = spool.append(&f2).unwrap();
-        // Simulate interrupted write by appending partial garbage bytes.
+        spool.append(&f1, true).unwrap();
+        let after_two = spool.append(&f2, false).unwrap();
         {
             let mut f = OpenOptions::new()
                 .append(true)
@@ -396,6 +321,34 @@ mod tests {
         let (repaired_bytes, count) = spool.repair_tail().unwrap();
         assert_eq!(repaired_bytes, after_two);
         assert_eq!(count, 2);
+
+        let mut meta = MirrorState {
+            from: 10,
+            next: 10,
+            floor: 100,
+            blocks: 0,
+            bytes: 0,
+            transactions: 0,
+            events: 0,
+            staged: 0,
+            seed_blocks: 0,
+            seed_bytes: 0,
+            prefix_verified_trees: None,
+            selecting: false,
+            selected_next: None,
+            selected_blocks: 0,
+            selected_bytes: 0,
+            selected_transactions: 0,
+            selected_events: 0,
+            tip: None,
+            bulk_pending: true,
+            catalog: serde_json::Value::Null,
+        };
+        assert_eq!(spool.catch_up_meta(&mut meta).unwrap(), 2);
+        assert_eq!(meta.next, 30);
+        assert_eq!(meta.blocks, 9);
+        assert_eq!(meta.bytes, 1800);
+        assert_eq!(meta.transactions, 2);
 
         let (off1, got1) = spool.read_next(0).unwrap().unwrap();
         assert_eq!(got1, f1);

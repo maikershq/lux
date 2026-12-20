@@ -1,15 +1,20 @@
 //! Two-tier archive sink: spools decoded batches onto fast local storage when the
 //! archive drive is busy (`--flush-permit` absent/stale) and drains coalesced
-//! sorted commits to SQLite when the archive drive has spare capacity.
+//! multi-frame commits to SQLite when the archive drive has spare capacity.
 use std::{
     io::{Error, Result},
     path::PathBuf,
+    time::{Duration, Instant},
 };
 
 use lux_das::{archive::Archive, source::Source};
 use serde_json::Value;
 
 use crate::spool::{MirrorState, Spool, SpoolFrame, permit_fresh};
+
+const META_SYNC_INTERVAL: Duration = Duration::from_secs(4);
+const COALESCE_MAX_JSONL: usize = 4 << 20;
+const COALESCE_MAX_FRAMES: usize = 64;
 
 pub struct SinkConfig {
     pub index_db: String,
@@ -32,6 +37,8 @@ pub struct Sink {
     spool: Option<Spool>,
     meta: MirrorState,
     spool_batches: u64,
+    last_meta_save: Instant,
+    meta_dirty: bool,
 }
 
 impl Sink {
@@ -49,7 +56,7 @@ impl Sink {
         // Fast path: archive disk is busy and we already have a mirrored cursor+census on SSD.
         // Do NOT open index_db at all so the shared archive disk sees 0.00 IOPS!
         if !can_flush {
-            if let (Some(sp), Some(meta)) = (spool, existing_meta) {
+            if let (Some(sp), Some(mut meta)) = (spool, existing_meta) {
                 if meta.from != cfg.from {
                     return Err(Error::other("archive start differs from staged origin"));
                 }
@@ -58,7 +65,9 @@ impl Sink {
                         "flush permit required when switching selection mode",
                     ));
                 }
-                let (_, count) = sp.repair_tail()?;
+                sp.repair_tail()?;
+                let count = sp.catch_up_meta(&mut meta)?;
+                sp.save_meta(&meta)?;
                 return Ok(Self {
                     cfg,
                     rpc,
@@ -66,6 +75,8 @@ impl Sink {
                     spool: Some(sp),
                     meta,
                     spool_batches: count,
+                    last_meta_save: Instant::now(),
+                    meta_dirty: false,
                 });
             }
             return Err(Error::other(
@@ -92,6 +103,8 @@ impl Sink {
             spool,
             meta,
             spool_batches,
+            last_meta_save: Instant::now(),
+            meta_dirty: false,
         };
         sink.flush_spool(&|| Ok(())).await?;
         sink.sync_meta()?;
@@ -166,6 +179,19 @@ impl Sink {
         if let Some(sp) = &self.spool {
             sp.save_meta(&self.meta)?;
         }
+        self.last_meta_save = Instant::now();
+        self.meta_dirty = false;
+        Ok(())
+    }
+
+    pub fn flush_meta_if_dirty(&mut self) -> Result<()> {
+        if self.meta_dirty
+            && let Some(sp) = &self.spool
+        {
+            sp.save_meta(&self.meta)?;
+            self.last_meta_save = Instant::now();
+            self.meta_dirty = false;
+        }
         Ok(())
     }
 
@@ -177,7 +203,8 @@ impl Sink {
         self.spool.as_ref().is_none_or(Spool::has_space)
     }
 
-    /// Drain spooled frames into SQLite while `flush_permit` stays fresh.
+    /// Drain spooled frames into SQLite in coalesced multi-frame transactions
+    /// while `flush_permit` stays fresh.
     pub async fn flush_spool(&mut self, check_permit: &dyn Fn() -> Result<()>) -> Result<bool> {
         let Some(sp) = self.spool.as_ref() else {
             return Ok(true);
@@ -194,7 +221,40 @@ impl Sink {
             self.db = Some(Self::open_archive(&self.cfg, &self.rpc).await?);
         }
         let mut offset = 0u64;
+        let mut committed_offset = 0u64;
         let mut flushed_all = true;
+
+        // Accumulate contiguous spool frames into one SQLite commit to cut HDD fsyncs.
+        let mut grp_start = 0u64;
+        let mut grp_end = 0u64;
+        let mut grp_blocks = 0u64;
+        let mut grp_bytes = 0u64;
+        let mut grp_tip: Option<String> = None;
+        let mut grp_jsonl: Vec<u8> = Vec::new();
+        let mut grp_frames = 0usize;
+
+        let commit_group = |db: &mut Archive,
+                            grp_start: u64,
+                            grp_end: u64,
+                            grp_blocks: u64,
+                            grp_bytes: u64,
+                            grp_jsonl: &mut Vec<u8>,
+                            grp_tip: &mut Option<String>|
+         -> Result<()> {
+            db.commit_linked(
+                grp_start,
+                grp_end,
+                grp_blocks,
+                grp_bytes,
+                grp_jsonl,
+                grp_tip.as_deref(),
+            )
+            .map_err(Error::other)?;
+            grp_jsonl.clear();
+            *grp_tip = None;
+            Ok(())
+        };
+
         while let Some((next_off, frame)) = self.spool.as_ref().unwrap().read_next(offset)? {
             check_permit()?;
             if !self.can_flush() {
@@ -202,26 +262,87 @@ impl Sink {
                 break;
             }
             let db = self.db.as_mut().unwrap();
-            if frame.end > db.next_slot() {
-                db.commit_linked(
-                    frame.start,
-                    frame.end,
-                    frame.blocks,
-                    frame.bytes,
-                    &frame.jsonl,
-                    frame.tip.as_deref(),
-                )
-                .map_err(Error::other)?;
+            let db_next = db.next_slot();
+            if frame.end <= db_next {
+                offset = next_off;
+                committed_offset = next_off;
+                self.spool_batches = self.spool_batches.saturating_sub(1);
+                continue;
+            }
+            if grp_frames == 0 {
+                grp_start = frame.start;
+                grp_end = frame.end;
+                grp_blocks = frame.blocks;
+                grp_bytes = frame.bytes;
+                grp_tip = frame.tip;
+                grp_jsonl.extend_from_slice(&frame.jsonl);
+                grp_frames = 1;
+            } else if frame.start == grp_end
+                && grp_jsonl.len() + frame.jsonl.len() <= COALESCE_MAX_JSONL
+                && grp_frames < COALESCE_MAX_FRAMES
+            {
+                grp_end = frame.end;
+                grp_blocks += frame.blocks;
+                grp_bytes += frame.bytes;
+                grp_tip = frame.tip;
+                grp_jsonl.extend_from_slice(&frame.jsonl);
+                grp_frames += 1;
+            } else {
+                commit_group(
+                    db,
+                    grp_start,
+                    grp_end,
+                    grp_blocks,
+                    grp_bytes,
+                    &mut grp_jsonl,
+                    &mut grp_tip,
+                )?;
+                committed_offset = offset;
+                grp_start = frame.start;
+                grp_end = frame.end;
+                grp_blocks = frame.blocks;
+                grp_bytes = frame.bytes;
+                grp_tip = frame.tip;
+                grp_jsonl.extend_from_slice(&frame.jsonl);
+                grp_frames = 1;
             }
             offset = next_off;
             self.spool_batches = self.spool_batches.saturating_sub(1);
+            if grp_frames >= COALESCE_MAX_FRAMES || grp_jsonl.len() >= COALESCE_MAX_JSONL {
+                commit_group(
+                    db,
+                    grp_start,
+                    grp_end,
+                    grp_blocks,
+                    grp_bytes,
+                    &mut grp_jsonl,
+                    &mut grp_tip,
+                )?;
+                committed_offset = offset;
+                grp_frames = 0;
+            }
+        }
+        if grp_frames > 0 && self.can_flush() {
+            let db = self.db.as_mut().unwrap();
+            commit_group(
+                db,
+                grp_start,
+                grp_end,
+                grp_blocks,
+                grp_bytes,
+                &mut grp_jsonl,
+                &mut grp_tip,
+            )?;
+            committed_offset = offset;
+        } else if grp_frames > 0 {
+            flushed_all = false;
         }
         let sp = self.spool.as_ref().unwrap();
         if flushed_all {
             sp.clear()?;
             self.spool_batches = 0;
         } else {
-            sp.compact_from(offset)?;
+            sp.compact_from(committed_offset)?;
             self.db = None;
         }
         self.sync_meta()?;
@@ -279,21 +400,18 @@ impl Sink {
             return Ok(false);
         }
         let line_count = frame.jsonl.iter().filter(|&&b| b == b'\n').count() as u64;
-        sp.append(&frame)?;
+        let should_sync = self.last_meta_save.elapsed() >= META_SYNC_INTERVAL;
+        sp.append(&frame, should_sync)?;
         self.spool_batches += 1;
-        if self.meta.selecting {
-            self.meta.selected_next = Some(frame.end);
-            self.meta.selected_blocks += frame.blocks;
-            self.meta.selected_bytes += frame.bytes;
-            self.meta.selected_transactions += line_count;
-            self.meta.tip = frame.tip;
+        self.meta
+            .advance(frame.end, frame.blocks, frame.bytes, line_count, frame.tip);
+        if should_sync {
+            sp.save_meta(&self.meta)?;
+            self.last_meta_save = Instant::now();
+            self.meta_dirty = false;
         } else {
-            self.meta.next = frame.end;
-            self.meta.blocks += frame.blocks;
-            self.meta.bytes += frame.bytes;
-            self.meta.transactions += line_count;
+            self.meta_dirty = true;
         }
-        sp.save_meta(&self.meta)?;
         Ok(sp.has_space())
     }
 }

@@ -3,6 +3,7 @@ mod crc64;
 mod fast_scan;
 mod ioprio;
 mod jetstreamer;
+mod mirror;
 mod pipeline;
 mod project;
 mod sink;
@@ -341,6 +342,8 @@ async fn run(opts: Options) -> Result<()> {
     }
     if sink.can_flush() {
         sink.flush_spool(&|| reader.check()).await?;
+    } else {
+        sink.flush_meta_if_dirty()?;
     }
     Ok(())
 }
