@@ -28,6 +28,7 @@ Start with the [RPC proxy](../README.md#solana-rpc-proxy) or [DAS service](../RE
 
 | Document | Description |
 | --- | --- |
+| [High-throughput backfill benchmarks (success)](./stories/01a295bc4c797242-high-throughput-backfill-benchmarks.md) | Parallel CAR streaming, 9.1x bulk SQLite staging, zero-archive-IO spooling, HTTP/2 A/B test and parity verification. |
 | [Archive benchmark](./stories/01a290d445957023-archive-benchmarks.md) | Compare selective and full replay, throughput, fidelity and empty epoch boundary recovery. |
 | [Backfill sizing](./stories/01a290b8bb247154-compact-backfill-validation.md) | Storage projections, proof costs, archive options and coverage checks. |
 | [Chain discovery validation](./stories/01a2906da9e9752f-chain-discovery-validation.md) | Mainnet coverage, replay and memory measurements, research and limitations. |

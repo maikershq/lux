@@ -1,9 +1,12 @@
 //! Offline archive writer. Never opens a serving socket.
 mod crc64;
 mod fast_scan;
+mod ioprio;
 mod jetstreamer;
 mod pipeline;
 mod project;
+mod sink;
+mod spool;
 mod stream;
 #[cfg(test)]
 mod tests;
@@ -16,6 +19,8 @@ use lux_das::{
     source::Source,
 };
 use pipeline::Batch;
+use sink::{Sink, SinkConfig};
+use spool::SpoolFrame;
 use std::{
     collections::BTreeSet,
     io::{Error, Result, Write},
@@ -76,6 +81,24 @@ struct Options {
     /// Parallel CPU block decode worker threads.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=8))]
     workers: u8,
+    /// SQLite page cache size in MiB (raises process hard_heap_limit accordingly).
+    #[arg(long, default_value_t = 64, value_parser = clap::value_parser!(u64).range(4..=512))]
+    cache_mib: u64,
+    /// Defer secondary indexes and Merkle node maintenance during bulk backfill.
+    #[arg(long)]
+    bulk_staging: bool,
+    /// Rebuild Merkle nodes and secondary indexes on a bulk-staged DB, then exit.
+    #[arg(long, conflicts_with = "bulk_staging")]
+    finalize: bool,
+    /// Fast local directory for crash-safe delta spooling when archive disk is busy.
+    #[arg(long)]
+    stage_dir: Option<PathBuf>,
+    /// Maximum local spool size in MiB before pausing ingestion until flush.
+    #[arg(long, default_value_t = 2048, value_parser = clap::value_parser!(u64).range(16..=65536))]
+    stage_max_mib: u64,
+    /// Separate 15-second supervisor permit gating writes to --index-db.
+    #[arg(long)]
+    flush_permit: Option<PathBuf>,
 }
 
 fn mask(base: u64, records: &mut [u8], slots: &BTreeSet<u64>) -> Result<()> {
@@ -97,6 +120,7 @@ fn mask(base: u64, records: &mut [u8], slots: &BTreeSet<u64>) -> Result<()> {
 
 fn main() -> Result<()> {
     let opts = Options::parse();
+    ioprio::set_very_low_io_priority();
     let rt = if opts.concurrency <= 1 && opts.workers <= 1 {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -119,11 +143,11 @@ async fn run(opts: Options) -> Result<()> {
     {
         return Err(Error::other("invalid budget or slot range"));
     }
-    // Process-wide limit belongs only in this dedicated writer. With cache
-    // spilling disabled, SQLite must hold all dirty pages through each commit.
+    // Scale SQLite process heap ceiling to cover page cache plus dirty-page headroom.
+    let heap_limit = (opts.cache_mib + 128) << 20;
     let budget = rusqlite::Connection::open_in_memory().map_err(Error::other)?;
     budget
-        .execute_batch("PRAGMA hard_heap_limit = 134217728;")
+        .execute_batch(&format!("PRAGMA hard_heap_limit = {heap_limit};"))
         .map_err(Error::other)?;
     let reader = Reader::new(opts.permit, opts.kib_per_sec * 1024)?;
     reader.check()?;
@@ -131,49 +155,73 @@ async fn run(opts: Options) -> Result<()> {
         .map_err(Error::other)?
         .with_retries(8)
         .with_pacing_ms(150);
-    let mut db = Archive::open_cached(
-        &rpc,
-        &opts.index_db,
-        opts.max_mib << 20,
-        opts.from,
-        opts.census_ttl_secs,
-        opts.until,
-    )
-    .await
-    .map_err(Error::other)?;
-    let status = db.status().map_err(Error::other)?;
-    if !opts.sparse_prefix && status["prefixVerifiedTrees"].is_null() && status["seedBlocks"] != 0 {
-        return Err(Error::other(
-            "resume unfinished --sparse-prefix before continuous replay",
-        ));
+
+    if opts.finalize {
+        let mut db = Archive::open_cached(
+            &rpc,
+            &opts.index_db,
+            opts.max_mib << 20,
+            opts.from,
+            opts.census_ttl_secs,
+            opts.until,
+        )
+        .await
+        .map_err(Error::other)?;
+        db.configure_cache(opts.cache_mib).map_err(Error::other)?;
+        let report = db.finalize().map_err(Error::other)?;
+        writeln!(std::io::stdout().lock(), "{report}")?;
+        return Ok(());
     }
-    let slots = &status["catalog"]["slots"];
-    let floor = slots[0].as_u64().unwrap().min(slots[1].as_u64().unwrap());
-    let until = opts.until.unwrap_or(floor);
-    if until > floor + 1 {
-        return Err(Error::other("range beyond finalized inventory"));
-    }
+
     let stream = opts
         .program_stream
         .as_deref()
         .map(stream::endpoint)
         .transpose()?;
-    if opts.select_slots || stream.is_some() {
-        db.select().map_err(Error::other)?;
+    let selecting = opts.select_slots || stream.is_some();
+    let cfg = SinkConfig {
+        index_db: opts.index_db,
+        max_bytes: opts.max_mib << 20,
+        from: opts.from,
+        census_ttl_secs: opts.census_ttl_secs,
+        until: opts.until,
+        selecting,
+        bulk_staging: opts.bulk_staging,
+        cache_mib: opts.cache_mib,
+        stage_dir: opts.stage_dir,
+        stage_max_bytes: opts.stage_max_mib << 20,
+        flush_permit: opts.flush_permit,
+    };
+    let mut sink = Sink::open(cfg, rpc).await?;
+    let status = sink.status()?;
+    if !opts.sparse_prefix && status["prefixVerifiedTrees"].is_null() && status["seedBlocks"] != 0 {
+        return Err(Error::other(
+            "resume unfinished --sparse-prefix before continuous replay",
+        ));
     }
-    let first = db.next_slot();
-    let mut scanned = 0;
-    let report = |db: &Archive, scanned: u64| -> Result<()> {
-        let mut stats = db.status().map_err(Error::other)?;
+    let floor = sink.floor();
+    let until = opts.until.unwrap_or(floor);
+    if until > floor + 1 {
+        return Err(Error::other("range beyond finalized inventory"));
+    }
+    let first = sink.next_slot();
+    let mut scanned = 0u64;
+    let report = |sink: &Sink, scanned: u64| -> Result<()> {
+        let mut stats = sink.status()?;
         stats["runFrom"] = first.into();
         stats["runTransactionsScanned"] = scanned.into();
         stats["elapsedMs"] = (start.elapsed().as_millis() as u64).into();
         writeln!(std::io::stdout().lock(), "{stats}")
     };
-    report(&db, scanned)?;
+    report(&sink, scanned)?;
     let expired = || opts.seconds.is_some_and(|n| start.elapsed().as_secs() >= n);
     if opts.sparse_prefix && status["prefixVerifiedTrees"].is_null() {
-        for slot in db.seed_slots(&opts.rpc).await.map_err(Error::other)? {
+        let seed_slots = sink
+            .archive_mut()?
+            .seed_slots(&opts.rpc)
+            .await
+            .map_err(Error::other)?;
+        for slot in seed_slots {
             if expired() {
                 return Ok(());
             }
@@ -187,52 +235,65 @@ async fn run(opts: Options) -> Result<()> {
             scanned += jetstreamer::decode(slot, &bytes, &mut lines)
                 .map_err(|e| Error::other(format!("seed slot {slot}: {e}")))?;
             reader.check()?;
-            db.seed(slot, u64::from(n), &lines).map_err(Error::other)?;
-            report(&db, scanned)?;
+            sink.archive_mut()?
+                .seed(slot, u64::from(n), &lines)
+                .map_err(Error::other)?;
+            sink.sync_meta()?;
+            report(&sink, scanned)?;
         }
         reader.check()?;
-        db.verify_prefix(&opts.rpc).await.map_err(Error::other)?;
-        report(&db, scanned)?;
+        sink.archive_mut()?
+            .verify_prefix(&opts.rpc)
+            .await
+            .map_err(Error::other)?;
+        sink.sync_meta()?;
+        report(&sink, scanned)?;
     }
+
+    let select_rpc = Source::new(&opts.rpc)
+        .map_err(Error::other)?
+        .with_retries(8)
+        .with_pacing_ms(150);
     let window_slots = if opts.select_slots {
         SELECT_WINDOW
     } else {
         RAW_WINDOW
     };
-    while db.next_slot() < until && !expired() {
-        let base = db.next_slot();
+    while sink.next_slot() < until && !expired() {
+        let base = sink.next_slot();
         let index = base % EPOCH;
         if let Some(ref url) = stream {
-            stream::read(
-                &reader,
-                url,
-                base,
-                until,
-                db.selection_tip().map_err(Error::other)?,
-                |batch| {
-                    reader.check()?;
-                    db.commit_linked(
-                        db.next_slot(),
-                        batch.end,
-                        batch.blocks,
-                        batch.bytes,
-                        &batch.jsonl,
-                        Some(&batch.hash),
-                    )
-                    .map_err(Error::other)?;
-                    scanned += batch.scanned;
-                    report(&db, scanned)?;
-                    Ok(!expired())
-                },
-            )
+            let mut pages = Vec::new();
+            stream::read(&reader, url, base, until, sink.selection_tip(), |batch| {
+                reader.check()?;
+                pages.push(batch);
+                Ok(false)
+            })
             .await?;
+            for batch in pages {
+                let frame = SpoolFrame {
+                    start: sink.next_slot(),
+                    end: batch.end,
+                    blocks: batch.blocks,
+                    bytes: batch.bytes,
+                    scanned: batch.scanned,
+                    tip: Some(batch.hash),
+                    jsonl: batch.jsonl,
+                };
+                let more = sink.commit_batch(frame, &|| reader.check()).await?;
+                scanned += batch.scanned;
+                report(&sink, scanned)?;
+                if !more || expired() {
+                    break;
+                }
+            }
             continue;
         }
         let mut count = (EPOCH - index).min(until - base).min(window_slots);
         let mut selected = None;
         if opts.select_slots {
             let (end, slots) =
-                signatures::locate_with(&rpc, base, base + count, || reader.check()).await?;
+                signatures::locate_with(&select_rpc, base, base + count, || reader.check()).await?;
             count = end - base;
             selected = Some(slots);
         }
@@ -242,23 +303,44 @@ async fn run(opts: Options) -> Result<()> {
         if let Some(slots) = selected {
             mask(base, &mut records, &slots)?;
         }
-        let batches = Batch::plan_all(db.next_slot(), base, &records)?;
-        pipeline::run(
+        let batches = Batch::plan_all(sink.next_slot(), base, &records)?;
+        let mut keep_going = true;
+        pipeline::run_async(
             &reader,
             base / EPOCH,
             batches,
             usize::from(opts.concurrency),
             usize::from(opts.workers),
-            |d| {
+            async |d| {
                 reader.check()?;
-                db.commit(d.start, d.end, d.blocks, d.bytes, &d.jsonl)
-                    .map_err(Error::other)?;
+                let frame = SpoolFrame {
+                    start: d.start,
+                    end: d.end,
+                    blocks: d.blocks,
+                    bytes: d.bytes,
+                    scanned: d.scanned,
+                    tip: None,
+                    jsonl: d.jsonl,
+                };
+                let has_room = sink.commit_batch(frame, &|| reader.check()).await?;
                 scanned += d.scanned;
-                report(&db, scanned)?;
-                Ok(!expired())
+                report(&sink, scanned)?;
+                Ok(has_room && !expired())
             },
         )
         .await?;
+        if sink.can_flush() {
+            sink.flush_spool(&|| reader.check()).await?;
+        }
+        if !sink.can_flush() && !sink.has_spool_space() {
+            keep_going = false;
+        }
+        if !keep_going {
+            break;
+        }
+    }
+    if sink.can_flush() {
+        sink.flush_spool(&|| reader.check()).await?;
     }
     Ok(())
 }

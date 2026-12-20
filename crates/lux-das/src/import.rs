@@ -12,6 +12,8 @@ use crate::{Error, events, key, proof::Commitment, store::Store};
 const MAX_LINE: usize = 256 * 1024;
 const BATCH_BYTES: usize = 512 * 1024;
 const BATCH_EVENTS: usize = 128;
+const BULK_BATCH_BYTES: usize = 16 * 1024 * 1024;
+const BULK_BATCH_EVENTS: usize = 16_384;
 
 fn transaction(row: &Value) -> Result<&Value, Error> {
     let tx = if row.get("result").is_some() {
@@ -117,10 +119,25 @@ fn candidates(
 }
 
 pub(crate) fn load(
-    mut reader: impl BufRead,
+    reader: impl BufRead,
     catalog: &BTreeMap<Pubkey, (Commitment, u64)>,
     db: &mut Store,
 ) -> Result<Value, Error> {
+    load_with_mode(reader, catalog, db, false)
+}
+
+pub(crate) fn load_with_mode(
+    mut reader: impl BufRead,
+    catalog: &BTreeMap<Pubkey, (Commitment, u64)>,
+    db: &mut Store,
+    bulk: bool,
+) -> Result<Value, Error> {
+    let max_bytes = if bulk { BULK_BATCH_BYTES } else { BATCH_BYTES };
+    let max_events = if bulk {
+        BULK_BATCH_EVENTS
+    } else {
+        BATCH_EVENTS
+    };
     let mut line = Vec::new();
     let mut batch = Vec::new();
     let (mut bytes, mut count) = (0, 0);
@@ -165,7 +182,7 @@ pub(crate) fn load(
             }
             if !decoded.is_empty() {
                 total += decoded.len();
-                if total > BATCH_EVENTS {
+                if total > max_events {
                     return Err(Error::TooLarge);
                 }
                 changes.push((c, decoded));
@@ -174,8 +191,8 @@ pub(crate) fn load(
         if changes.is_empty() {
             continue;
         }
-        if bytes + size > BATCH_BYTES || count + total > BATCH_EVENTS {
-            staged += db.import(std::mem::take(&mut batch))?;
+        if bytes + size > max_bytes || count + total > max_events {
+            staged += db.import_with_mode(std::mem::take(&mut batch), bulk)?;
             bytes = 0;
             count = 0;
         }
@@ -185,7 +202,7 @@ pub(crate) fn load(
         events += total as u64;
     }
     if !batch.is_empty() {
-        staged += db.import(batch)?;
+        staged += db.import_with_mode(batch, bulk)?;
     }
     Ok(
         json!({"transactions":transactions,"failed":failed,"events":events,"staged":staged,"maxSlot":max_slot}),

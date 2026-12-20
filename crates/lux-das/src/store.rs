@@ -176,7 +176,16 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+    #[cfg(test)]
     pub fn import(&mut self, batch: Vec<(Commitment, Vec<Change>)>) -> Result<u64, Error> {
+        self.import_with_mode(batch, false)
+    }
+
+    pub(crate) fn import_with_mode(
+        &mut self,
+        batch: Vec<(Commitment, Vec<Change>)>,
+        bulk: bool,
+    ) -> Result<u64, Error> {
         let tx = self.db.transaction()?;
         let mut inserted = 0;
         let mut groups = BTreeMap::new();
@@ -192,10 +201,38 @@ impl Store {
             let base = tx
                 .prepare_cached("SELECT base FROM tree WHERE t=?")?
                 .query_row([t], |r| r.get(0))?;
+            #[cfg(feature = "archive")]
+            if bulk {
+                inserted += crate::archive::bulk::stage_tree_bulk(&tx, t, c, base, changes)?;
+                continue;
+            }
+            let _ = bulk;
             inserted += stage(&tx, t, c, base, None, changes)?;
         }
         tx.commit()?;
         Ok(inserted)
+    }
+
+    pub(crate) fn ensure_finalized(&self) -> Result<(), Error> {
+        let has_meta: u32 = self.db.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='archive_meta'",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_meta != 0 {
+            let pending: i64 = self
+                .db
+                .query_row(
+                    "SELECT coalesce((SELECT bulk_pending FROM archive_meta WHERE id=1),0)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if pending != 0 {
+                return Err(Error::Incomplete);
+            }
+        }
+        Ok(())
     }
     // A corrupt rebuilt root cannot be repaired by fetching the same cursor.
     // Invalidate only this tree's derived data. No archive or other tree is touched.

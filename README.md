@@ -69,6 +69,7 @@ docker run --rm -e LUX_DAS_RPC -e LUX_DAS_FULL_CHAIN -e LUX_DAS_INDEX_DB=/index/
 | --- | --- | --- |
 | RPC proxy, quorum 2, Apple M4 Max, Dec 14, 2026 | 42.93 ms cold and 0.168 ms warm median for base64 `getAccountInfo` | [`lux serve` benchmark](docs/stories/01a271dc5f8b7a05-benchmark-report.md) |
 | Chain-wide discovery, Linux x86-64, 1 CPU and 64 MiB limit, Dec 19, 2026 | 9,407 active trees found. Partial backfill, 14.38 MiB peak RSS, 31.5 ms median for two proofs. | [Coverage and timings](docs/stories/01a2906da9e9752f-chain-discovery-validation.md) |
-| Offline backfill, Apple M4 Max, Dec 20, 2026 | 16,384 synthetic V1 leaves in 2.63 s median. SQLite used 58.4% less space. | [Benchmark and assumptions](docs/stories/01a290b8bb247154-compact-backfill-validation.md#offline-comparison) |
+| Offline backfill, Apple M4 Max, Dec 20, 2026 | 16,384 synthetic V1 leaves in 2.63 s median (0.275 s bulk staging, 252.2 B/leaf). SQLite used 58.4% less space. | [Benchmark and assumptions](docs/stories/01a290b8bb247154-compact-backfill-validation.md#offline-comparison) |
+| Parallel CAR backfill, Apple M4 Max, Dec 20, 2026 | 78.6 MiB/s (`994 changes/s`) over 256 dense blocks with cached census, `--bulk-staging`, and zero-archive-IO SSD spooling. | [High-throughput backfill](docs/stories/01a295bc4c797242-high-throughput-backfill-benchmarks.md) |
 
 [Architecture](docs/specs/01a270f9d05b7bde-architecture-and-protocol.md) · [Local indexing](docs/specs/01a29048e4db76f4-local-compressed.md) · [DAS methods and errors](docs/specs/01a2901828627fab-mixed-das.md) · [Contributing](CONTRIBUTING.md)

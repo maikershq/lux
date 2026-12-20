@@ -28,8 +28,10 @@ impl Local {
         if trees.is_empty() || trees.len() > proof::MAX_TREES || path.is_empty() {
             return Err(Error::Params);
         }
+        let db = Store::open(path, &trees)?;
+        db.ensure_finalized()?;
         Ok(Self {
-            db: Mutex::new(Store::open(path, &trees)?),
+            db: Mutex::new(db),
             trees,
             batch: AtomicUsize::new(1),
             delay,
@@ -41,8 +43,10 @@ impl Local {
         limit: Option<u64>,
         batch: usize,
     ) -> Result<Self, Error> {
+        let db = Store::full(path, limit)?;
+        db.ensure_finalized()?;
         Ok(Self {
-            db: Mutex::new(Store::full(path, limit)?),
+            db: Mutex::new(db),
             trees: vec![],
             batch: AtomicUsize::new(batch),
             delay,

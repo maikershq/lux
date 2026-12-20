@@ -207,3 +207,76 @@ async fn open_cached_reuses_sqlite_census_without_rpc() {
     drop(reopened);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn bulk_staging_defers_indexes_blocks_serving_and_finalizes_identically() {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let std_path = std::env::temp_dir().join(format!("lux-std-{}-{ts}.db", std::process::id()));
+    let blk_path = std::env::temp_dir().join(format!("lux-blk-{}-{ts}.db", std::process::id()));
+    let (snap, txs) = fixture();
+    let c = snap.entries.values().next().unwrap().0;
+    let input = txs
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut std_a = open(std_path.to_str().unwrap(), FROM).unwrap();
+    std_a.commit(FROM, END, 4, 400, input.as_bytes()).unwrap();
+    let std_root = std_a.db.root(c).unwrap();
+
+    let mut blk_a = open(blk_path.to_str().unwrap(), FROM).unwrap();
+    blk_a.enable_bulk(16).unwrap();
+    assert!(blk_a.is_bulk());
+    blk_a.commit(FROM, END, 4, 400, input.as_bytes()).unwrap();
+    // Bulk mode skips Merkle node updates and secondary indexes during backfill.
+    let node_count: u64 = blk_a
+        .db
+        .db
+        .query_row("SELECT count(*) FROM node", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(node_count, 0);
+    let idx_count: u64 = blk_a
+        .db
+        .db
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('asset_id','holder','collection')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(idx_count, 0);
+    assert!(blk_a.db.ensure_finalized().is_err());
+
+    // Re-importing the exact same range in bulk mode deduplicates cleanly.
+    let rep = blk_a
+        .db
+        .import_with_mode(vec![(c, crate::events::decode(c, &txs[0]).unwrap())], true)
+        .unwrap();
+    assert_eq!(rep, 0);
+
+    // Finalize rebuilds Merkle nodes and secondary indexes bit-for-bit identical to standard.
+    let fin = blk_a.finalize().unwrap();
+    assert_eq!(fin["finalized"], true);
+    assert_eq!(fin["treesRebuilt"], 1);
+    assert!(!blk_a.is_bulk());
+    assert!(blk_a.db.ensure_finalized().is_ok());
+    assert_eq!(blk_a.db.root(c).unwrap(), std_root);
+
+    let read_nodes = |conn: &rusqlite::Connection| -> Vec<(u32, Vec<u8>)> {
+        let mut st = conn.prepare("SELECT k, v FROM node ORDER BY k").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(read_nodes(&std_a.db.db), read_nodes(&blk_a.db.db));
+
+    drop(std_a);
+    drop(blk_a);
+    std::fs::remove_file(std_path).unwrap();
+    std::fs::remove_file(blk_path).unwrap();
+}

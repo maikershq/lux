@@ -26,6 +26,72 @@ fn grouped_store_scale() {
     }
 }
 
+#[cfg(feature = "archive")]
+#[test]
+#[ignore = "opt-in 16K leaf bulk staging vs standard comparison"]
+fn bulk_store_scale() {
+    let path = std::env::temp_dir().join(format!(
+        "lux-bulk-scale-{}-{}.db",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut c = Commitment {
+        tree: Pubkey([17; 32]),
+        root: Pubkey([0; 32]),
+        version: 1,
+        depth: 20,
+    };
+    let mut store = Store::open(path.to_str().unwrap(), &[c.tree]).unwrap();
+    crate::archive::bulk::enable_bulk(&mut store.db, 64).unwrap();
+    let start = Instant::now();
+    let mut all = Vec::with_capacity(16384);
+    for i in 0..16384u32 {
+        let nonce = u64::from(i).to_le_bytes();
+        let id = pda(proof::BUBBLEGUM, &[b"asset", &c.tree.0, &nonce]).unwrap();
+        let owner = hash(&[&nonce]);
+        let data = hash(&[&id.0]);
+        let creators = Pubkey([0; 32]);
+        let leaf = hash(&[
+            &[1],
+            &id.0,
+            &owner.0,
+            &owner.0,
+            &nonce,
+            &data.0,
+            &creators.0,
+        ]);
+        let asset = json!({"id":id,"interface":"V1_NFT","burnt":false,"ownership":{"owner":owner},
+            "content":{"metadata":{"name":"Offline sample"}},"grouping":[],
+            "compression":{"tree":c.tree,"leaf_id":i,"compressed":true,"asset_hash":leaf,"data_hash":data,"creator_hash":creators}});
+        all.push(Change {
+            seq: u64::from(i) + 1,
+            index: i,
+            hash: leaf,
+            asset: Some(asset),
+        });
+    }
+    store.import_with_mode(vec![(c, all)], true).unwrap();
+    let stage_elapsed = start.elapsed();
+    let staged_bytes = path.metadata().unwrap().len();
+    let fin_start = Instant::now();
+    let catalog = std::collections::BTreeMap::from([(c.tree, (c, 16384u64))]);
+    crate::archive::bulk::finalize(&mut store, &catalog).unwrap();
+    let fin_elapsed = fin_start.elapsed();
+    c.root = store.root(c).unwrap();
+    store.publish(c, 16384).unwrap();
+    let final_bytes = path.metadata().unwrap().len();
+    println!(
+        "bulk 16,384 V1 leaves: stage={stage_elapsed:?} ({staged_bytes} B = {:.1} B/leaf), finalize={fin_elapsed:?} ({final_bytes} B = {:.1} B/leaf)",
+        staged_bytes as f64 / 16384.0,
+        final_bytes as f64 / 16384.0,
+    );
+    drop(store);
+    std::fs::remove_file(path).unwrap();
+}
+
 fn measure(uri_bytes: Option<usize>) {
     let path = std::env::temp_dir().join(format!(
         "lux-scale-{}-{}.db",

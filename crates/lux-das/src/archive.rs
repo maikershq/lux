@@ -1,4 +1,5 @@
 //! Exclusive, forward-only staging for complete archive ranges. Never publishes.
+pub(crate) mod bulk;
 mod census_cache;
 mod prefix;
 pub mod signatures;
@@ -20,6 +21,7 @@ pub struct Archive {
     snap: Census,
     next: u64,
     selecting: bool,
+    bulk: bool,
 }
 
 impl Archive {
@@ -131,12 +133,34 @@ impl Archive {
         .map_err(|_| STORAGE)?;
         tx.commit().map_err(|_| STORAGE)?;
         db.reconcile(&snap).map_err(message)?;
+        let bulk = bulk::is_bulk_pending(&db.db).map_err(message)?;
         Ok(Self {
             db,
             snap,
             next,
             selecting: false,
+            bulk,
         })
+    }
+
+    pub fn configure_cache(&self, cache_mib: u64) -> Result<(), &'static str> {
+        bulk::configure_cache(&self.db.db, cache_mib)
+    }
+
+    pub fn enable_bulk(&mut self, cache_mib: u64) -> Result<(), &'static str> {
+        bulk::enable_bulk(&mut self.db.db, cache_mib)?;
+        self.bulk = true;
+        Ok(())
+    }
+
+    pub fn is_bulk(&self) -> bool {
+        self.bulk
+    }
+
+    pub fn finalize(&mut self) -> Result<Value, &'static str> {
+        let report = bulk::finalize(&mut self.db, &self.snap.entries)?;
+        self.bulk = false;
+        Ok(report)
     }
 
     pub fn next_slot(&self) -> u64 {
@@ -225,7 +249,8 @@ impl Archive {
                 return Err(INVALID);
             }
         }
-        let report = import::load(jsonl, &self.snap.entries, &mut self.db).map_err(message)?;
+        let report = import::load_with_mode(jsonl, &self.snap.entries, &mut self.db, self.bulk)
+            .map_err(message)?;
         let transactions = report["transactions"].as_u64().ok_or(STORAGE)?;
         let events = report["events"].as_u64().ok_or(STORAGE)?;
         let tx = self.db.db.transaction().map_err(|_| STORAGE)?;
@@ -288,6 +313,7 @@ impl Archive {
                         "seedBlocks": r.get::<_,u64>(7)?,
                         "seedBytes":r.get::<_,u64>(8)?,
                         "prefixVerifiedTrees":r.get::<_,Option<u64>>(9)?,
+                        "bulkPending": self.bulk,
                         "catalog": catalog,
                     }))
                 },

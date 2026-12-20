@@ -98,16 +98,15 @@ impl Batch {
     }
 }
 
-/// Fetch and decode `batches` in parallel while invoking `on_decoded` strictly in
-/// input order. Stops launching new work immediately if `on_decoded` returns `Ok(false)`
-/// or an error, aborting in-flight prefetches cleanly.
-pub async fn run(
+/// Fetch and decode `batches` in parallel while invoking async `on_decoded` strictly
+/// in input order. Stops immediately if `on_decoded` returns `Ok(false)` or an error.
+pub async fn run_async(
     reader: &Reader,
     epoch: u64,
     batches: Vec<Batch>,
     concurrency: usize,
     workers: usize,
-    mut on_decoded: impl FnMut(Decoded) -> Result<bool>,
+    mut on_decoded: impl AsyncFnMut(Decoded) -> Result<bool>,
 ) -> Result<()> {
     if concurrency <= 1 && workers <= 1 {
         for batch in batches {
@@ -125,7 +124,7 @@ pub async fn run(
                 let bytes = reader.read(epoch, false, batch.offset, batch.bytes).await?;
                 batch.decode_bytes(&bytes, &|| reader.check())?
             };
-            if !on_decoded(decoded)? {
+            if !on_decoded(decoded).await? {
                 break;
             }
         }
@@ -188,7 +187,7 @@ pub async fn run(
             .await
             .map_err(|_| Error::other("pipeline task join failed"))?;
         match res {
-            Ok(decoded) => match on_decoded(decoded) {
+            Ok(decoded) => match on_decoded(decoded).await {
                 Ok(true) => {
                     if let Some(batch) = pending.next() {
                         inflight.push_back(spawn_one(
@@ -240,7 +239,7 @@ mod tests {
             })
             .collect();
         let mut seen = Vec::new();
-        run(&reader, 0, batches, 4, 2, |d| {
+        run_async(&reader, 0, batches, 4, 2, async |d| {
             seen.push((d.start, d.end));
             Ok(seen.len() < 7)
         })

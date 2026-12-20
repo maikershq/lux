@@ -26,7 +26,7 @@ pub fn asset(row: &Row<'_>, tree: Pubkey, index: u32) -> Result<Option<Value>, E
     }
 }
 
-fn carry_metadata(dst: &mut Value, src: &Value) {
+pub(crate) fn carry_metadata(dst: &mut Value, src: &Value) {
     if dst["compression"]["data_hash"] != src["compression"]["data_hash"] {
         return;
     }

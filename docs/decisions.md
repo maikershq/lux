@@ -95,3 +95,13 @@ The [archive worker](specs/01a290d445957006-archive-backfill.md) uses the MIT-li
 ## Selective historical replay
 
 Use [finalized signature windows or an authorized instruction stream](specs/01a290d445957006-archive-backfill.md#skip-unrelated-history) to avoid transferring unrelated blocks. Keep a separate durable candidate cursor. Selection never attests to complete raw history. Request every header to detect skipped records, preserve the last linked hash in the same commit, and keep the live sequence and root gates. A service that omits an invocation within an intact block can still leave a gap. [Compare coverage with full reads](stories/01a290d445957023-archive-benchmarks.md#selective-replay) before relying on any new source. No additional library, provider default or automated publication.
+
+## 2026-12-21 — Parallel HTTP/2 CAR streaming, cached census, and tiered bulk staging
+
+- **Decision**: Eliminate backfill RPC throttling via comma-separated multi-RPC AIMD pooling with `Retry-After` backoff plus a SQLite TTL census cache (`archive_census_*`); accelerate raw Old Faithful CAR replay with concurrent HTTP/2 range prefetch, slicing-by-8 CRC64, zero-allocation transaction pre-filtering, and parallel decode workers; eliminate archive-disk contention via `--bulk-staging` (deferred secondary indexes and Merkle tiles + `--finalize`), a crash-safe zstd+SHA-256 local SSD spool gated by `--flush-permit`, and Windows `ProcessIoPriority = 0` (`IoPriorityVeryLow`).
+- **Evidence**: On Apple M4 Max (`250999932..251000256`), parallel HTTP/2 streaming with bulk staging reached `78.6 MiB/s` and `994 changes/s` (6.4× over serial baseline), offline bulk SQLite ingestion accelerated `9.1×` (`2.509 s -> 0.275 s`) with `41.3%` smaller staged files, busy-disk spooling produced `0` bytes of archive DB I/O, and `--finalize` matched standard replay with `0` differing `leaf` or `node` rows ([benchmarks](stories/01a295bc4c797242-high-throughput-backfill-benchmarks.md)).
+- **Rejected alternatives**:
+  - *Old Faithful `epoch-*-gsfa.index.tar.zstd`*: Missing on epochs 1100+ (`404`) and requires unpacking ~100 GB random-access `linked-log` files per epoch.
+  - *Forcing HTTP/1.1 (`http1_only`)*: 6.6× slower (`24.45 s` vs `3.69 s`) on Old Faithful CDN due to connection handshake overhead.
+  - *Windows `PROCESS_MODE_BACKGROUND_BEGIN`*: Aggressively trims working set and hurts SQLite page caching; replaced with `NtSetInformationProcess(ProcessIoPriority = 0)`.
+- **Reversal trigger**: Revisit remote address-index lookup if Old Faithful publishes a range-queryable, uncompressed per-program slot index across all current epochs.
