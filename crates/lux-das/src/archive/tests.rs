@@ -180,3 +180,30 @@ fn selection_tip_survives_retry_and_clears_after_switching_sources() {
     a.commit(FROM + 1, FROM + 2, 0, 0, &[]).unwrap();
     assert_eq!(a.selection_tip().unwrap(), None);
 }
+
+#[tokio::test]
+async fn open_cached_reuses_sqlite_census_without_rpc() {
+    let path = std::env::temp_dir().join(format!(
+        "lux-census-cache-{}-{}.db",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let name = path.to_str().unwrap();
+    let (snap, _) = fixture();
+    let mut a = Archive::resume(name, 1 << 20, FROM, snap).unwrap();
+    census_cache::save(&mut a.db.db, &a.snap, census_cache::now_unix()).unwrap();
+    drop(a);
+
+    // Unreachable port proves zero RPC calls are made when cached census is fresh.
+    let dead = Source::new("http://127.0.0.1:1").unwrap();
+    let reopened = Archive::open_cached(&dead, name, 1 << 20, FROM, 3600, Some(END))
+        .await
+        .unwrap();
+    assert_eq!(reopened.next_slot(), FROM);
+    assert_eq!(reopened.status().unwrap()["catalog"]["trees"], 1);
+    drop(reopened);
+    std::fs::remove_file(path).unwrap();
+}

@@ -1,0 +1,28 @@
+@startuml
+skinparam backgroundColor white
+skinparam defaultFontName sans-serif
+skinparam shadowing false
+skinparam roundcorner 6
+
+package "Network & Decode (Idle CPU)" {
+  [Old Faithful Mirror] as OF
+  [Pipelined Range Reader\n(N streams, retry, pacing)] as Net
+  [Parallel Decode Pool\n(CRC64 table, zero-alloc filter)] as Dec
+}
+
+package "Tier 0: Fast Local Spool" {
+  database "Stage Spool\n(bounded, crash-safe)" as Spool
+}
+
+package "Tier 1: Archive SQLite (IoPriorityVeryLow)" {
+  database "Archive SQLite\n(deferred indexes & nodes,\nsorted bulk commits)" as DB
+}
+
+[Flush Permit] as FP
+
+OF --> Net : HTTP 206 ranges
+Net --> Dec : Ordered CAR batches
+Dec --> Spool : Compact Bubblegum deltas
+Spool --> DB : Coalesced (t,pos) flush
+FP ..> DB : Gates writes when\ntarget disk is idle
+@enduml

@@ -8,7 +8,10 @@ mod transaction;
 mod transport;
 
 use clap::Parser;
-use lux_das::archive::{Archive, signatures};
+use lux_das::{
+    archive::{Archive, signatures},
+    source::Source,
+};
 use std::collections::BTreeSet;
 use std::{
     io::{Error, Result, Write},
@@ -61,6 +64,9 @@ struct Options {
     /// Approximate maximum archive payload per second in KiB.
     #[arg(long,default_value_t=4096,value_parser=clap::value_parser!(u64).range(512..=1048576))]
     kib_per_sec: u64,
+    /// Reuse cached finalized tree census in SQLite for up to this many seconds (0 disables).
+    #[arg(long, default_value_t = 21600)]
+    census_ttl_secs: u64,
 }
 
 fn mask(base: u64, records: &mut [u8], slots: &BTreeSet<u64>) -> Result<()> {
@@ -165,9 +171,20 @@ async fn main() -> Result<()> {
         .map_err(Error::other)?;
     let reader = Reader::new(opts.permit, opts.kib_per_sec * 1024)?;
     reader.check()?;
-    let mut db = Archive::open(&opts.rpc, &opts.index_db, opts.max_mib << 20, opts.from)
-        .await
-        .map_err(Error::other)?;
+    let rpc = Source::new(&opts.rpc)
+        .map_err(Error::other)?
+        .with_retries(8)
+        .with_pacing_ms(150);
+    let mut db = Archive::open_cached(
+        &rpc,
+        &opts.index_db,
+        opts.max_mib << 20,
+        opts.from,
+        opts.census_ttl_secs,
+        opts.until,
+    )
+    .await
+    .map_err(Error::other)?;
     let status = db.status().map_err(Error::other)?;
     if !opts.sparse_prefix && status["prefixVerifiedTrees"].is_null() && status["seedBlocks"] != 0 {
         return Err(Error::other(
@@ -254,7 +271,7 @@ async fn main() -> Result<()> {
         let mut selected = None;
         if opts.select_slots {
             let (end, slots) =
-                signatures::locate(&opts.rpc, base, base + count, || reader.check()).await?;
+                signatures::locate_with(&rpc, base, base + count, || reader.check()).await?;
             count = end - base;
             selected = Some(slots);
         }

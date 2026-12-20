@@ -19,9 +19,10 @@ mod packed;
 mod proof;
 mod record;
 mod replay_page;
+mod rpc_pool;
 #[cfg(test)]
 mod scale;
-mod source;
+pub mod source;
 mod store;
 mod tiles;
 

@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     io::{Error, Result},
-    time::Duration,
 };
 
 fn invalid() -> Error {
@@ -90,16 +89,29 @@ impl Window {
 pub async fn locate(
     rpc: &str,
     start: u64,
+    end: u64,
+    check: impl Fn() -> Result<()> + Sync,
+) -> Result<(u64, BTreeSet<u64>)> {
+    let source = Source::new(rpc)
+        .map_err(Error::other)?
+        .with_retries(8)
+        .with_pacing_ms(150);
+    locate_with(&source, start, end, check).await
+}
+
+/// Same as [`locate`] but reuses a persistent [`Source`] connection pool and AIMD state.
+pub async fn locate_with(
+    source: &Source,
+    start: u64,
     mut end: u64,
-    check: impl Fn() -> Result<()>,
+    check: impl Fn() -> Result<()> + Sync,
 ) -> Result<(u64, BTreeSet<u64>)> {
     if end <= start || end - start > 16384 {
         return Err(invalid());
     }
-    let source = Source::new(rpc).map_err(Error::other)?;
     let call = async |method, params, limit| {
         source
-            .call::<Value>(method, params, limit)
+            .call_checked::<Value>(method, params, limit, &check)
             .await
             .map_err(|e| Error::other(e.details().1))
     };
@@ -122,9 +134,6 @@ pub async fn locate(
                 .as_u64()
                 .filter(|&s| s > previous && s - end <= 4096)
                 .ok_or_else(invalid)?;
-            if previous >= end {
-                tokio::time::sleep(Duration::from_millis(350)).await;
-            }
             check()?;
             let block = call(
                 "getBlock",
@@ -144,7 +153,6 @@ pub async fn locate(
         let mut window = Window::new(start, end, anchor);
         window.seen.insert(before.0);
         for _ in 0..6 {
-            tokio::time::sleep(Duration::from_millis(350)).await;
             check()?;
             let reply = call(
                 "getSignaturesForAddress",

@@ -40,7 +40,7 @@ impl Archive {
 
     /// Candidate slots are an optimization. They never establish coverage.
     pub async fn seed_slots(&self, rpc: &str) -> Result<BTreeSet<u64>, &'static str> {
-        let source = Source::new(rpc)?;
+        let source = Source::new(rpc)?.with_retries(6).with_pacing_ms(150);
         let floor = self.snap.slots[0].max(self.snap.slots[1]);
         let mut slots = BTreeSet::new();
         for (tree, n) in self.older()? {
@@ -114,7 +114,7 @@ impl Archive {
         }
         if !roots.is_empty() {
             proof::check_at(
-                &Source::new(rpc)?,
+                &Source::new(rpc)?.with_retries(6).with_pacing_ms(150),
                 &roots,
                 self.snap.slots[0].max(self.snap.slots[1]),
                 Some(&older),

@@ -1,0 +1,30 @@
+@startuml
+skinparam backgroundColor white
+skinparam defaultFontName sans-serif
+skinparam shadowing false
+skinparam roundcorner 6
+
+actor "lux-das / lux-backfill" as Caller
+database "archive_census\n(SQLite TTL cache)" as Cache
+participant "Source Pool\n(multi-RPC + AIMD)" as Pool
+participant "Primary RPC" as R1
+participant "Fallback RPC" as R2
+
+Caller -> Cache : Check cached census (< TTL)
+alt Cache fresh & covers range
+  Cache --> Caller : Reuse census (0 RPC calls)
+else Stale or missing
+  Caller -> Pool : Request finalized RPC
+  Pool -> R1 : JSON-RPC POST
+  alt HTTP 429 / -32429 / 5xx
+    R1 --> Pool : 429 + Retry-After
+    Pool -> Pool : Cooldown R1, increase AIMD delay
+    Pool -> R2 : Failover (permit-checked backoff)
+    R2 --> Pool : 200 OK
+  else 200 OK
+    R1 --> Pool : 200 OK
+    Pool -> Pool : Decay AIMD delay
+  end
+  Pool --> Caller : Verified response
+end
+@enduml

@@ -12,6 +12,7 @@ Start with the [RPC proxy](../README.md#solana-rpc-proxy) or [DAS service](../RE
 
 | Document | Description |
 | --- | --- |
+| [High-throughput resilient backfill](./specs/01a295bc4c787c23-high-throughput-backfill.md) | Multi-RPC AIMD pool, census cache, parallel CAR streaming, tiered staging and bulk SQLite commits. |
 | [Archive worker](./specs/01a290d445957006-archive-backfill.md) | Resume indexed slot reads, filtered instruction streams or full Old Faithful replay. |
 | [Compact backfill](./specs/01a290b8bb247729-compact-backfill.md) | Bounded historical batches, SQLite layout and upgrade safety. |
 | [Chain-wide discovery](./specs/01a2906da9e97fb5-chain-discovery.md) | Automatic tree scans, streaming import, disk budgets and partial results. |

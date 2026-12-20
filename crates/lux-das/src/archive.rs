@@ -1,4 +1,5 @@
 //! Exclusive, forward-only staging for complete archive ranges. Never publishes.
+mod census_cache;
 mod prefix;
 pub mod signatures;
 use crate::{Error, Source, catalog::Census, import, store::Store};
@@ -28,18 +29,50 @@ impl Archive {
         max_bytes: u64,
         from: u64,
     ) -> Result<Self, &'static str> {
-        let source = Source::new(rpc)?;
-        let snap = Census::read(&source, [0, 0]).await.map_err(message)?;
-        Self::resume(path, max_bytes, from, snap)
+        let source = Source::new(rpc)?.with_retries(6);
+        Self::open_cached(&source, path, max_bytes, from, 0, None).await
     }
 
-    fn resume(path: &str, max_bytes: u64, from: u64, snap: Census) -> Result<Self, &'static str> {
+    /// Open archive DB, reusing a cached SQLite census within `census_ttl_secs`
+    /// to avoid repeating heavy `getProgramAccounts` scans on worker restarts.
+    pub async fn open_cached(
+        source: &Source,
+        path: &str,
+        max_bytes: u64,
+        from: u64,
+        census_ttl_secs: u64,
+        min_floor: Option<u64>,
+    ) -> Result<Self, &'static str> {
         let mut db = Store::full(path, Some(max_bytes)).map_err(message)?;
         // Keep dirty pages in the cache while writing each bounded batch. Limit
         // rollback-journal growth to this transaction, independent of file size.
         db.db
             .execute_batch("PRAGMA cache_spill=OFF; PRAGMA journal_size_limit=0;")
             .map_err(|_| STORAGE)?;
+        census_cache::init_tables(&db.db)?;
+        let now = census_cache::now_unix();
+        let snap = if let Some(cached) =
+            census_cache::load_fresh(&db.db, census_ttl_secs, min_floor, now)?
+        {
+            cached
+        } else {
+            let fresh = Census::read(source, [0, 0]).await.map_err(message)?;
+            census_cache::save(&mut db.db, &fresh, now)?;
+            fresh
+        };
+        Self::resume_store(db, from, snap)
+    }
+
+    #[cfg(test)]
+    fn resume(path: &str, max_bytes: u64, from: u64, snap: Census) -> Result<Self, &'static str> {
+        let db = Store::full(path, Some(max_bytes)).map_err(message)?;
+        db.db
+            .execute_batch("PRAGMA cache_spill=OFF; PRAGMA journal_size_limit=0;")
+            .map_err(|_| STORAGE)?;
+        Self::resume_store(db, from, snap)
+    }
+
+    fn resume_store(mut db: Store, from: u64, snap: Census) -> Result<Self, &'static str> {
         let tx = db.db.transaction().map_err(|_| STORAGE)?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS archive_seed(slot INTEGER PRIMARY KEY,bytes INTEGER NOT NULL);
