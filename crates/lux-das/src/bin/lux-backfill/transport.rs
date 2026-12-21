@@ -306,13 +306,15 @@ impl Reader {
             }
             return Err((true, wait, Error::other(format!("archive HTTP {status}"))));
         }
-        if status != StatusCode::PARTIAL_CONTENT
-            || !response
+        let full_ok =
+            status == StatusCode::OK && start == 0 && response.content_length() == Some(n as u64);
+        let partial_ok = status == StatusCode::PARTIAL_CONTENT
+            && response
                 .headers()
                 .get(CONTENT_RANGE)
                 .and_then(|v| v.to_str().ok())
-                .is_some_and(|s| matches_range(s, start, n))
-        {
+                .is_some_and(|s| matches_range(s, start, n));
+        if !full_ok && !partial_ok {
             return Err((
                 false,
                 None,
