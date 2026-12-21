@@ -10,6 +10,7 @@ use tokio::{sync::Semaphore, task::JoinHandle};
 
 use crate::{jetstreamer, transport::Reader};
 
+#[cfg(test)]
 const SOFT_BYTES: u64 = 8 << 20;
 const MAX_SLOT: u32 = 96 << 20;
 
@@ -32,7 +33,13 @@ pub struct Decoded {
 }
 
 impl Batch {
+    #[cfg(test)]
     pub fn plan(start: u64, records: &[u8]) -> Result<Self> {
+        Self::plan_with_limit(start, records, SOFT_BYTES)
+    }
+
+    pub fn plan_with_limit(start: u64, records: &[u8], soft_bytes: u64) -> Result<Self> {
+        let cap = soft_bytes.clamp(1 << 20, u64::from(MAX_SLOT));
         let mut b = Self {
             start,
             end: start,
@@ -48,7 +55,7 @@ impl Batch {
                 if b.bytes == 0 {
                     b.offset = offset;
                 } else if b.offset.checked_add(b.bytes as u64) != Some(offset)
-                    || b.bytes as u64 + u64::from(n) > SOFT_BYTES
+                    || b.bytes as u64 + u64::from(n) > cap
                 {
                     break;
                 }
@@ -63,13 +70,18 @@ impl Batch {
         Ok(b)
     }
 
-    pub fn plan_all(mut next: u64, base: u64, records: &[u8]) -> Result<Vec<Self>> {
+    pub fn plan_all_with_limit(
+        mut next: u64,
+        base: u64,
+        records: &[u8],
+        soft_bytes: u64,
+    ) -> Result<Vec<Self>> {
         let total_slots = (records.len() / 12) as u64;
         let end = base + total_slots;
         let mut out = Vec::new();
         while next < end {
             let i = (next - base) as usize;
-            let b = Self::plan(next, &records[i * 12..])?;
+            let b = Self::plan_with_limit(next, &records[i * 12..], soft_bytes)?;
             next = b.end;
             out.push(b);
         }
@@ -131,7 +143,7 @@ pub async fn run_async(
         return Ok(());
     }
 
-    let window = concurrency.saturating_add(4).clamp(2, 16);
+    let window = concurrency.saturating_add(4).clamp(2, 20);
     let fetch_sem = Arc::new(Semaphore::new(concurrency.max(1)));
     let decode_sem = Arc::new(Semaphore::new(workers.max(1)));
     let mut pending = batches.into_iter();

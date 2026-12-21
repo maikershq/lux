@@ -6,6 +6,8 @@ mod jetstreamer;
 mod mirror;
 mod pipeline;
 mod project;
+mod shard;
+mod shard_import;
 mod sink;
 mod spool;
 mod stream;
@@ -42,13 +44,18 @@ const RAW_WINDOW: u64 = 16_384;
 )]
 struct Options {
     /// Standard finalized Solana RPC (or comma-separated list) for census and optional slot selection.
-    #[arg(long, env = "LUX_DAS_RPC", hide_env_values = true)]
-    rpc: String,
-    #[arg(long)]
-    index_db: String,
-    /// Permanent inclusive start for this database. Restarts use its stored checkpoint.
-    #[arg(long)]
-    from: u64,
+    #[arg(
+        long,
+        env = "LUX_DAS_RPC",
+        hide_env_values = true,
+        required_unless_present = "export_epoch"
+    )]
+    rpc: Option<String>,
+    #[arg(long, required_unless_present = "export_epoch")]
+    index_db: Option<String>,
+    /// Permanent inclusive start for this database (or optional start slot for --export-epoch).
+    #[arg(long, required_unless_present = "export_epoch")]
+    from: Option<u64>,
     /// Reconstruct and verify all earlier active trees before the contiguous scan.
     #[arg(long)]
     sparse_prefix: bool,
@@ -58,12 +65,12 @@ struct Options {
     /// Authorized Solana finalized-stream URL. Only Bubblegum calls and descendants.
     #[arg(long, env = "LUX_DAS_PROGRAM_STREAM", hide_env_values = true)]
     program_stream: Option<String>,
-    /// Exclusive end. Defaults to the earlier finalized census slot.
+    /// Exclusive end. Defaults to the earlier finalized census slot (or epoch end for --export-epoch).
     #[arg(long)]
     until: Option<u64>,
     /// Main SQLite file budget. Keep additional headroom for the rollback journal.
-    #[arg(long)]
-    max_mib: u64,
+    #[arg(long, required_unless_present = "export_epoch")]
+    max_mib: Option<u64>,
     /// Stop after this much wall time, at a completed range boundary.
     #[arg(long)]
     seconds: Option<u64>,
@@ -100,6 +107,24 @@ struct Options {
     /// Separate 15-second supervisor permit gating writes to --index-db.
     #[arg(long)]
     flush_permit: Option<PathBuf>,
+    /// CAR HTTP range chunk size in MiB (larger chunks cut origin range API calls).
+    #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u64).range(4..=64))]
+    range_mib: u64,
+    /// Zstd compression level for exported shard frames (1..=9).
+    #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(i32).range(1..=9))]
+    zstd_level: i32,
+    /// Statelessly export one Old Faithful epoch to a zstd+SHA-256 spool shard (zero RPC/SQLite).
+    #[arg(long, requires = "export_dir", conflicts_with_all = ["finalize", "import_spools"])]
+    export_epoch: Option<u64>,
+    /// Output directory for --export-epoch shard files (`epoch-NNNN.spool` + `.done.json`).
+    #[arg(long)]
+    export_dir: Option<PathBuf>,
+    /// Sequentially verify and import completed `epoch-NNNN.spool` shards from this directory.
+    #[arg(long, conflicts_with_all = ["finalize", "export_epoch"])]
+    import_spools: Option<PathBuf>,
+    /// Delete each `.spool` binary after its full epoch commits cleanly during --import-spools.
+    #[arg(long, requires = "import_spools")]
+    delete_imported: bool,
 }
 
 fn mask(base: u64, records: &mut [u8], slots: &BTreeSet<u64>) -> Result<()> {
@@ -138,10 +163,36 @@ fn main() -> Result<()> {
 
 async fn run(opts: Options) -> Result<()> {
     let start = Instant::now();
-    if opts.max_mib == 0
-        || opts.max_mib >= (1 << 24)
-        || opts.until.is_some_and(|end| end <= opts.from)
-    {
+    let reader = Reader::new(opts.permit, opts.kib_per_sec * 1024)?;
+    reader.check()?;
+    if let Some(epoch) = opts.export_epoch {
+        let out_dir = opts
+            .export_dir
+            .as_deref()
+            .ok_or_else(|| Error::other("--export-dir required with --export-epoch"))?;
+        return shard::export_epoch(
+            &reader,
+            epoch,
+            opts.from,
+            opts.until,
+            out_dir,
+            opts.concurrency,
+            opts.workers,
+            opts.range_mib,
+            opts.zstd_level,
+        )
+        .await;
+    }
+
+    let rpc_url = opts.rpc.ok_or_else(|| Error::other("--rpc required"))?;
+    let index_db = opts
+        .index_db
+        .ok_or_else(|| Error::other("--index-db required"))?;
+    let from = opts.from.ok_or_else(|| Error::other("--from required"))?;
+    let max_mib = opts
+        .max_mib
+        .ok_or_else(|| Error::other("--max-mib required"))?;
+    if max_mib == 0 || max_mib >= (1 << 24) || opts.until.is_some_and(|end| end <= from) {
         return Err(Error::other("invalid budget or slot range"));
     }
     // Scale SQLite process heap ceiling to cover page cache plus dirty-page headroom.
@@ -150,9 +201,7 @@ async fn run(opts: Options) -> Result<()> {
     budget
         .execute_batch(&format!("PRAGMA hard_heap_limit = {heap_limit};"))
         .map_err(Error::other)?;
-    let reader = Reader::new(opts.permit, opts.kib_per_sec * 1024)?;
-    reader.check()?;
-    let rpc = Source::new(&opts.rpc)
+    let rpc = Source::new(&rpc_url)
         .map_err(Error::other)?
         .with_retries(8)
         .with_pacing_ms(150);
@@ -160,9 +209,9 @@ async fn run(opts: Options) -> Result<()> {
     if opts.finalize {
         let mut db = Archive::open_cached(
             &rpc,
-            &opts.index_db,
-            opts.max_mib << 20,
-            opts.from,
+            &index_db,
+            max_mib << 20,
+            from,
             opts.census_ttl_secs,
             opts.until,
         )
@@ -181,9 +230,9 @@ async fn run(opts: Options) -> Result<()> {
         .transpose()?;
     let selecting = opts.select_slots || stream.is_some();
     let cfg = SinkConfig {
-        index_db: opts.index_db,
-        max_bytes: opts.max_mib << 20,
-        from: opts.from,
+        index_db,
+        max_bytes: max_mib << 20,
+        from,
         census_ttl_secs: opts.census_ttl_secs,
         until: opts.until,
         selecting,
@@ -219,7 +268,7 @@ async fn run(opts: Options) -> Result<()> {
     if opts.sparse_prefix && status["prefixVerifiedTrees"].is_null() {
         let seed_slots = sink
             .archive_mut()?
-            .seed_slots(&opts.rpc)
+            .seed_slots(&rpc_url)
             .await
             .map_err(Error::other)?;
         for slot in seed_slots {
@@ -244,14 +293,28 @@ async fn run(opts: Options) -> Result<()> {
         }
         reader.check()?;
         sink.archive_mut()?
-            .verify_prefix(&opts.rpc)
+            .verify_prefix(&rpc_url)
             .await
             .map_err(Error::other)?;
         sink.sync_meta()?;
         report(&sink, scanned)?;
     }
 
-    let select_rpc = Source::new(&opts.rpc)
+    if let Some(import_dir) = opts.import_spools.as_deref() {
+        scanned += shard_import::import_spools(
+            &mut sink,
+            &reader,
+            import_dir,
+            until,
+            opts.delete_imported,
+            &expired,
+        )
+        .await?;
+        report(&sink, scanned)?;
+        return Ok(());
+    }
+
+    let select_rpc = Source::new(&rpc_url)
         .map_err(Error::other)?
         .with_retries(8)
         .with_pacing_ms(150);
@@ -304,7 +367,12 @@ async fn run(opts: Options) -> Result<()> {
         if let Some(slots) = selected {
             mask(base, &mut records, &slots)?;
         }
-        let batches = Batch::plan_all(sink.next_slot(), base, &records)?;
+        let soft_bytes = if opts.concurrency > 1 {
+            opts.range_mib << 20
+        } else {
+            8 << 20
+        };
+        let batches = Batch::plan_all_with_limit(sink.next_slot(), base, &records, soft_bytes)?;
         let mut keep_going = true;
         pipeline::run_async(
             &reader,

@@ -27,7 +27,7 @@ pub struct SpoolFrame {
 }
 
 impl SpoolFrame {
-    fn encode(&self) -> Result<Vec<u8>> {
+    fn encode(&self, level: i32) -> Result<Vec<u8>> {
         let tip_bytes = self.tip.as_deref().unwrap_or("").as_bytes();
         let mut raw = Vec::with_capacity(44 + tip_bytes.len() + self.jsonl.len());
         raw.extend(self.start.to_le_bytes());
@@ -38,7 +38,8 @@ impl SpoolFrame {
         raw.extend((tip_bytes.len() as u32).to_le_bytes());
         raw.extend(tip_bytes);
         raw.extend(&self.jsonl);
-        zstd::bulk::compress(&raw, 1).map_err(|_| Error::other("spool compress failed"))
+        zstd::bulk::compress(&raw, level.clamp(1, 9))
+            .map_err(|_| Error::other("spool compress failed"))
     }
 
     fn decode(compressed: &[u8]) -> Result<Self> {
@@ -165,19 +166,11 @@ impl Spool {
     }
 
     pub fn append(&self, frame: &SpoolFrame, sync: bool) -> Result<u64> {
-        let compressed = frame.encode()?;
-        if compressed.len() > MAX_FRAME_BYTES {
-            return Err(Error::other("spool frame exceeds limit"));
-        }
-        let digest = Sha256::digest(&compressed);
         let mut f = OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.log_path())?;
-        f.write_all(&MAGIC)?;
-        f.write_all(&(compressed.len() as u32).to_le_bytes())?;
-        f.write_all(&digest)?;
-        f.write_all(&compressed)?;
+        write_frame(&mut f, frame, 1)?;
         if sync {
             f.sync_data()?;
         }
@@ -208,26 +201,7 @@ impl Spool {
         }
         let mut f = File::open(&path)?;
         let total = f.metadata()?.len();
-        if offset >= total {
-            return Ok(None);
-        }
-        f.seek(SeekFrom::Start(offset))?;
-        let mut hdr = [0u8; HEADER_LEN];
-        f.read_exact(&mut hdr)?;
-        if hdr[..4] != MAGIC {
-            return Err(Error::other("corrupt spool magic"));
-        }
-        let len = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
-        if len > MAX_FRAME_BYTES {
-            return Err(Error::other("oversized spool frame"));
-        }
-        let mut payload = vec![0u8; len];
-        f.read_exact(&mut payload)?;
-        if Sha256::digest(&payload)[..] != hdr[8..40] {
-            return Err(Error::other("spool frame checksum mismatch"));
-        }
-        let frame = SpoolFrame::decode(&payload)?;
-        Ok(Some((offset + HEADER_LEN as u64 + len as u64, frame)))
+        read_frame_at(&mut f, offset, total)
     }
 
     pub fn clear(&self) -> Result<()> {
@@ -262,6 +236,42 @@ impl Spool {
         fs::rename(tmp, path)?;
         Ok(())
     }
+}
+
+pub fn write_frame(w: &mut impl Write, frame: &SpoolFrame, level: i32) -> Result<usize> {
+    let compressed = frame.encode(level)?;
+    if compressed.len() > MAX_FRAME_BYTES {
+        return Err(Error::other("spool frame exceeds limit"));
+    }
+    let digest = Sha256::digest(&compressed);
+    w.write_all(&MAGIC)?;
+    w.write_all(&(compressed.len() as u32).to_le_bytes())?;
+    w.write_all(&digest)?;
+    w.write_all(&compressed)?;
+    Ok(HEADER_LEN + compressed.len())
+}
+
+pub fn read_frame_at(f: &mut File, offset: u64, total: u64) -> Result<Option<(u64, SpoolFrame)>> {
+    if offset >= total {
+        return Ok(None);
+    }
+    f.seek(SeekFrom::Start(offset))?;
+    let mut hdr = [0u8; HEADER_LEN];
+    f.read_exact(&mut hdr)?;
+    if hdr[..4] != MAGIC {
+        return Err(Error::other("corrupt spool magic"));
+    }
+    let len = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
+    if len > MAX_FRAME_BYTES {
+        return Err(Error::other("oversized spool frame"));
+    }
+    let mut payload = vec![0u8; len];
+    f.read_exact(&mut payload)?;
+    if Sha256::digest(&payload)[..] != hdr[8..40] {
+        return Err(Error::other("spool frame checksum mismatch"));
+    }
+    let frame = SpoolFrame::decode(&payload)?;
+    Ok(Some((offset + HEADER_LEN as u64 + len as u64, frame)))
 }
 
 pub fn permit_fresh(path: Option<&Path>) -> bool {

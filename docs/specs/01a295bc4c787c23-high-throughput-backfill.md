@@ -61,6 +61,18 @@ New optional flags on `lux-backfill` (all defaults preserve prior behavior):
 - `--finalize`: rebuild Merkle `node` tiles bottom-up from `leaf`, recreate secondary indexes sequentially, and clear `bulk_pending`.
 - `--stage-dir <DIR>` and `--stage-max-mib <N>` (default `2048`): crash-safe local binary staging spool + mirrored cursor/census state so ingestion runs with zero archive-disk I/O while `--flush-permit` is inactive.
 - `--flush-permit <PATH>`: separate 15-second supervisor heartbeat gating writes to `--index-db`.
+- `--range-mib <N>` (default `32`, range `4..=64`): CAR HTTP range chunk size in MiB (larger chunks reduce origin Class B range calls and sustain higher per-IP throughput).
+- `--zstd-level <N>` (default `6`, range `1..=9`): zstd compression level for exported shard frames.
+- `--export-epoch <EPOCH>` + `--export-dir <DIR>`: stateless single-epoch Old Faithful CAR exporter (requires zero Solana RPC and zero SQLite). Streams and verifies the epoch in parallel, coalesces batches into zstd+SHA-256 frames in `epoch-NNNN.spool.part`, atomically renames to `epoch-NNNN.spool`, and writes `epoch-NNNN.done.json` with exact SHA-256 and slot bounds. Idempotently skips already-verified epochs.
+- `--import-spools <DIR>` + `--delete-imported`: sequentially verifies `epoch-NNNN.done.json` and `epoch-NNNN.spool` SHA-256 digests starting at the database cursor, enforces strict slot continuity (slicing overlapping first-epoch frames at the exact cursor), commits coalesced multi-frame batches under `--permit` / `--flush-permit`, and optionally deletes each `.spool` after its epoch commits.
+
+## Sharded epoch export and CDN resilience
+
+To finish full-history CAR scans in days across independent stateless workers without saturating any single IP:
+
+- `transport::Reader` parses HTTP `429` `Retry-After` headers and `"paused for N minutes/seconds/hours"` CDN cooldown hints into a shared `BanGate` so concurrent streams pause together without sending stray requests during cooldown.
+- Large CAR ranges (`>= 4 MiB`) use a 20-second per-chunk read stall cutoff and single-copy head-of-line hedging after `2.5 s` across pooled HTTP/2 clients.
+- Independent workers export disjoint epochs with `--export-epoch` (zero RPC, bounded RAM/disk) and transfer compact zstd+SHA-256 shards to the archive host for ordered `--bulk-staging --import-spools` merge and `--finalize` root verification.
 
 ## Acceptance criteria
 

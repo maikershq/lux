@@ -9,14 +9,71 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 const MAX_RETRIES: usize = 6;
 const POOL_CLIENTS: usize = 12;
+const CHUNK_STALL_TIMEOUT: Duration = Duration::from_secs(20);
+const HEDGE_AFTER: Duration = Duration::from_millis(2500);
+const HEDGE_MIN_BYTES: usize = 4 << 20;
+const BAN_MARGIN_SECS: u64 = 15;
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+pub fn parse_pause_hint(body: &str) -> Option<Duration> {
+    let lower = body.to_ascii_lowercase();
+    let idx = lower.find("paused for ")?;
+    let mut parts = lower[idx + "paused for ".len()..].split_whitespace();
+    let n: u64 = parts.next()?.parse().ok()?;
+    let unit = parts
+        .next()?
+        .trim_matches(|c: char| !c.is_ascii_alphabetic());
+    if unit.starts_with("min") {
+        Some(Duration::from_secs(n.clamp(1, 180) * 60))
+    } else if unit.starts_with("sec") {
+        Some(Duration::from_secs(n.clamp(1, 3600)))
+    } else if unit.starts_with("hour") || unit == "hr" || unit == "hrs" {
+        Some(Duration::from_secs(n.clamp(1, 3) * 3600))
+    } else {
+        None
+    }
+}
+
+struct BanGate {
+    until_ms: AtomicU64,
+}
+
+impl BanGate {
+    fn new() -> Self {
+        Self {
+            until_ms: AtomicU64::new(0),
+        }
+    }
+
+    fn note_pause(&self, wait: Duration) {
+        let secs = wait
+            .as_secs()
+            .clamp(1, 3600)
+            .saturating_add(BAN_MARGIN_SECS);
+        let target = now_ms().saturating_add(secs * 1000);
+        let _ = self.until_ms.fetch_max(target, Ordering::Relaxed);
+    }
+
+    fn remaining(&self) -> Duration {
+        let until = self.until_ms.load(Ordering::Relaxed);
+        let rem = until.saturating_sub(now_ms());
+        Duration::from_millis(rem)
+    }
+}
 
 pub fn matches_range(s: &str, start: u64, bytes: usize) -> bool {
     let Some((ends, size)) = s.split_once('/') else {
@@ -60,6 +117,7 @@ impl Pacer {
 struct Inner {
     clients: Vec<Client>,
     next_client: AtomicUsize,
+    ban: BanGate,
     permit: Option<PathBuf>,
     pacer: Pacer,
     rate: u64,
@@ -94,6 +152,7 @@ impl Reader {
             inner: Arc::new(Inner {
                 clients,
                 next_client: AtomicUsize::new(0),
+                ban: BanGate::new(),
                 permit,
                 pacer: Pacer::new(rate),
                 rate,
@@ -151,7 +210,16 @@ impl Reader {
         let mut attempt = 0usize;
         loop {
             self.check()?;
-            match self.read_once(&url, &range_hdr, start, n).await {
+            let ban_rem = self.inner.ban.remaining();
+            if !ban_rem.is_zero() {
+                self.sleep_checked(ban_rem).await?;
+            }
+            let res = if n >= HEDGE_MIN_BYTES && attempt == 0 {
+                self.read_hedged(&url, &range_hdr, start, n).await
+            } else {
+                self.read_once(&url, &range_hdr, start, n).await
+            };
+            match res {
                 Ok(body) => return Ok(body),
                 Err((transient, retry_after, err)) => {
                     if !transient || attempt >= MAX_RETRIES {
@@ -162,6 +230,37 @@ impl Reader {
                     let jitter = (start ^ (attempt as u64 * 97)) % 250;
                     let wait = retry_after.unwrap_or(Duration::from_millis(base_ms + jitter));
                     self.sleep_checked(wait).await?;
+                }
+            }
+        }
+    }
+
+    async fn read_hedged(
+        &self,
+        url: &str,
+        range_hdr: &str,
+        start: u64,
+        n: usize,
+    ) -> std::result::Result<Vec<u8>, (bool, Option<Duration>, Error)> {
+        let primary = self.read_once(url, range_hdr, start, n);
+        tokio::pin!(primary);
+        tokio::select! {
+            res = &mut primary => res,
+            _ = sleep(HEDGE_AFTER) => {
+                if !self.inner.ban.remaining().is_zero() {
+                    return primary.await;
+                }
+                let hedge = self.read_once(url, range_hdr, start, n);
+                tokio::pin!(hedge);
+                tokio::select! {
+                    r1 = &mut primary => match r1 {
+                        Ok(b) => Ok(b),
+                        Err(_) => hedge.await,
+                    },
+                    r2 = &mut hedge => match r2 {
+                        Ok(b) => Ok(b),
+                        Err(_) => primary.await,
+                    },
                 }
             }
         }
@@ -187,16 +286,25 @@ impl Reader {
             .get(RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.trim().parse::<u64>().ok())
-            .map(|s| Duration::from_secs(s.clamp(1, 30)));
+            .map(|s| Duration::from_secs(s.clamp(1, 3600)));
         if status == StatusCode::TOO_MANY_REQUESTS
             || status.is_server_error()
             || matches!(status.as_u16(), 520..=529)
         {
-            return Err((
-                true,
-                retry_after,
-                Error::other(format!("archive HTTP {status}")),
-            ));
+            let mut wait = retry_after;
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                if let Ok(Ok(body)) = timeout(Duration::from_secs(2), response.text()).await
+                    && let Some(hint) = parse_pause_hint(&body)
+                {
+                    wait = Some(wait.map_or(hint, |w| w.max(hint)));
+                    self.inner.ban.note_pause(hint);
+                } else if let Some(w) = wait
+                    && w >= Duration::from_secs(30)
+                {
+                    self.inner.ban.note_pause(w);
+                }
+            }
+            return Err((true, wait, Error::other(format!("archive HTTP {status}"))));
         }
         if status != StatusCode::PARTIAL_CONTENT
             || !response
@@ -213,11 +321,14 @@ impl Reader {
         }
         let mut response = response;
         let mut body = Vec::with_capacity(n);
-        while let Some(bytes) = response
-            .chunk()
-            .await
-            .map_err(|_| (true, None, Error::other("archive read failed")))?
-        {
+        loop {
+            let next = timeout(CHUNK_STALL_TIMEOUT, response.chunk())
+                .await
+                .map_err(|_| (true, None, Error::other("archive chunk stalled")))?
+                .map_err(|_| (true, None, Error::other("archive read failed")))?;
+            let Some(bytes) = next else {
+                break;
+            };
             if bytes.len() > n - body.len() {
                 return Err((false, None, Error::other("unexpected bytes")));
             }
@@ -236,5 +347,31 @@ impl Reader {
             return Err((true, None, Error::other("short archive range")));
         }
         Ok(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_cdn_pause_hints_and_tracks_ban_gate() {
+        assert_eq!(
+            parse_pause_hint("Rate limit exceeded; this IP is paused for 15 minutes."),
+            Some(Duration::from_secs(900))
+        );
+        assert_eq!(
+            parse_pause_hint("Paused for 45 seconds"),
+            Some(Duration::from_secs(45))
+        );
+        assert_eq!(
+            parse_pause_hint("paused for 2 hours due to abuse"),
+            Some(Duration::from_secs(7200))
+        );
+        assert_eq!(parse_pause_hint("too_many_requests"), None);
+        let gate = BanGate::new();
+        assert!(gate.remaining().is_zero());
+        gate.note_pause(Duration::from_secs(1));
+        assert!(gate.remaining() >= Duration::from_secs(10));
     }
 }

@@ -170,6 +170,13 @@ impl Sink {
             .ok_or_else(|| Error::other("archive database not open (flush permit inactive)"))
     }
 
+    pub async fn ensure_archive(&mut self) -> Result<&mut Archive> {
+        if self.db.is_none() {
+            self.db = Some(Self::open_archive(&self.cfg, &self.rpc).await?);
+        }
+        Ok(self.db.as_mut().unwrap())
+    }
+
     pub fn sync_meta(&mut self) -> Result<()> {
         if let Some(db) = &self.db {
             let status = db.status().map_err(Error::other)?;
@@ -228,7 +235,6 @@ impl Sink {
         let mut committed_offset = 0u64;
         let mut flushed_all = true;
 
-        // Accumulate contiguous spool frames into one SQLite commit to cut HDD fsyncs.
         let mut grp_start = 0u64;
         let mut grp_end = 0u64;
         let mut grp_blocks = 0u64;
@@ -236,28 +242,6 @@ impl Sink {
         let mut grp_tip: Option<String> = None;
         let mut grp_jsonl: Vec<u8> = Vec::new();
         let mut grp_frames = 0usize;
-
-        let commit_group = |db: &mut Archive,
-                            grp_start: u64,
-                            grp_end: u64,
-                            grp_blocks: u64,
-                            grp_bytes: u64,
-                            grp_jsonl: &mut Vec<u8>,
-                            grp_tip: &mut Option<String>|
-         -> Result<()> {
-            db.commit_linked(
-                grp_start,
-                grp_end,
-                grp_blocks,
-                grp_bytes,
-                grp_jsonl,
-                grp_tip.as_deref(),
-            )
-            .map_err(Error::other)?;
-            grp_jsonl.clear();
-            *grp_tip = None;
-            Ok(())
-        };
 
         while let Some((next_off, frame)) = self.spool.as_ref().unwrap().read_next(offset)? {
             check_permit()?;
@@ -292,15 +276,16 @@ impl Sink {
                 grp_jsonl.extend_from_slice(&frame.jsonl);
                 grp_frames += 1;
             } else {
-                commit_group(
-                    db,
+                db.commit_linked(
                     grp_start,
                     grp_end,
                     grp_blocks,
                     grp_bytes,
-                    &mut grp_jsonl,
-                    &mut grp_tip,
-                )?;
+                    &grp_jsonl,
+                    grp_tip.as_deref(),
+                )
+                .map_err(Error::other)?;
+                grp_jsonl.clear();
                 committed_offset = offset;
                 grp_start = frame.start;
                 grp_end = frame.end;
@@ -313,30 +298,34 @@ impl Sink {
             offset = next_off;
             self.spool_batches = self.spool_batches.saturating_sub(1);
             if grp_frames >= COALESCE_MAX_FRAMES || grp_jsonl.len() >= COALESCE_MAX_JSONL {
-                commit_group(
-                    db,
+                db.commit_linked(
                     grp_start,
                     grp_end,
                     grp_blocks,
                     grp_bytes,
-                    &mut grp_jsonl,
-                    &mut grp_tip,
-                )?;
+                    &grp_jsonl,
+                    grp_tip.as_deref(),
+                )
+                .map_err(Error::other)?;
+                grp_jsonl.clear();
+                grp_tip = None;
                 committed_offset = offset;
                 grp_frames = 0;
             }
         }
         if grp_frames > 0 && self.can_flush() {
-            let db = self.db.as_mut().unwrap();
-            commit_group(
-                db,
-                grp_start,
-                grp_end,
-                grp_blocks,
-                grp_bytes,
-                &mut grp_jsonl,
-                &mut grp_tip,
-            )?;
+            self.db
+                .as_mut()
+                .unwrap()
+                .commit_linked(
+                    grp_start,
+                    grp_end,
+                    grp_blocks,
+                    grp_bytes,
+                    &grp_jsonl,
+                    grp_tip.as_deref(),
+                )
+                .map_err(Error::other)?;
             committed_offset = offset;
         } else if grp_frames > 0 {
             flushed_all = false;

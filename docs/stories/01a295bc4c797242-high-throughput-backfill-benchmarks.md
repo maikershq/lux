@@ -26,6 +26,8 @@ Compares serial baseline replay against parallel HTTP/2 range fetching (`--concu
 | Busy-disk spool (`--flush-permit` absent, `c=8 w=4`) | 67 | 76.73 MB | 1,017 | 3.41 | 21.5 | 298 | **0 B touched** (1.3 MB spool) |
 | Parallel bulk + spool drain (`c=8 w=4`, cached census) | 256 + 67 drain | 280.94 MB | 3,391 new / 4,423 total | 3.41 | **78.6** | **994** | 4,308,992 (bulk) / 5.3 MB (final) |
 | Finalize (`--finalize`, 82 trees, 3,372 Merkle nodes + 3 indexes) | — | — | 4,423 | 0.04 | — | — | 5,554,176 |
+| Stateless shard export (`--export-epoch 581 --range-mib 32 --zstd-level 6`, 0 RPC) | 324 | 358.72 MB | 4,423 (4,192 txs) | 4.02 | **85.1** | **1,101** | **5,655,198 B** shard (63.4× smaller) |
+| Verified shard import (`--import-spools --delete-imported --bulk-staging` + `--finalize`) | 324 | 5.66 MB shard | 4,423 | 2.24 (incl. census) | — | — | `leaf_diff=0`, `node_diff=0` |
 
 - **Zero archive-disk I/O under busy gate**: Removing `--flush-permit` before scanning 67 blocks left the archive SQLite `stat` (`mtime` and exact byte length `2,273,280`) completely unchanged while writing `1,323,074` bytes (58× smaller than raw CAR) to the zstd+SHA-256 local spool.
 - **Bit-for-bit SQLite parity**: Comparing the spooled + bulk-staged + finalized 324-block database against a fresh standard replay via `EXCEPT` in both directions produced `leaf_diff = 0`, `node_diff = 0`, and `PRAGMA integrity_check = ok`.
