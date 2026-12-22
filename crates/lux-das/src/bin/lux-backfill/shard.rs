@@ -164,7 +164,10 @@ pub async fn export_epoch(
             total_events += ev;
             total_scanned += d.scanned;
             match &mut pending {
-                Some(p) if p.end == d.start => {
+                Some(p)
+                    if p.end == d.start
+                        && p.jsonl.len().saturating_add(d.jsonl.len()) <= 16 << 20 =>
+                {
                     p.end = d.end;
                     p.blocks += d.blocks;
                     p.bytes += d.bytes;

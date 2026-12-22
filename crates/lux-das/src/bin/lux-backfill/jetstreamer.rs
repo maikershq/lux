@@ -236,7 +236,7 @@ pub fn decode(slot: u64, bytes: &[u8], jsonl: &mut Vec<u8>) -> Result<u64> {
                 {
                     serde_json::to_writer(&mut *jsonl, &tx)?;
                     jsonl.push(b'\n');
-                    if jsonl.len() > 8 * 1024 * 1024 {
+                    if jsonl.len() > 64 * 1024 * 1024 {
                         return Err(Error::other("reduce archive batch size"));
                     }
                 }

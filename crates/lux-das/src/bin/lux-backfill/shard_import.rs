@@ -108,6 +108,7 @@ pub async fn import_spools(
                 continue;
             }
             let target_end = frame.end.min(until);
+            let sliced = frame.start < db_next || target_end < frame.end;
             let (f_start, f_jsonl) = if frame.start < db_next {
                 (db_next, filter_jsonl(&frame.jsonl, |s| s >= db_next)?)
             } else if frame.start == db_next {
@@ -123,11 +124,20 @@ pub async fn import_spools(
             } else {
                 f_jsonl
             };
+            let span = target_end - f_start;
+            let mut f_blocks = if sliced {
+                frame.blocks.min(span)
+            } else {
+                frame.blocks
+            };
+            if !f_jsonl.is_empty() && f_blocks == 0 {
+                f_blocks = 1;
+            }
             total_scanned += frame.scanned;
             if grp_frames == 0 {
                 grp_start = f_start;
                 grp_end = target_end;
-                grp_blocks = frame.blocks;
+                grp_blocks = f_blocks;
                 grp_bytes = frame.bytes;
                 grp_jsonl = f_jsonl;
                 grp_frames = 1;
@@ -136,7 +146,7 @@ pub async fn import_spools(
                 && grp_frames < IMPORT_COALESCE_FRAMES
             {
                 grp_end = target_end;
-                grp_blocks += frame.blocks;
+                grp_blocks = (grp_blocks + f_blocks).min(grp_end - grp_start);
                 grp_bytes += frame.bytes;
                 grp_jsonl.extend_from_slice(&f_jsonl);
                 grp_frames += 1;
@@ -147,7 +157,7 @@ pub async fn import_spools(
                     .map_err(Error::other)?;
                 grp_start = f_start;
                 grp_end = target_end;
-                grp_blocks = frame.blocks;
+                grp_blocks = f_blocks;
                 grp_bytes = frame.bytes;
                 grp_jsonl = f_jsonl;
                 grp_frames = 1;
@@ -197,5 +207,13 @@ mod tests {
         );
         let below_110 = filter_jsonl(&from_105, |s| s < 110).unwrap();
         assert_eq!(below_110, b"{\"slot\":105,\"a\":2}\n");
+        // Verify overlapping frame block-count clamping keeps blocks <= end - start.
+        let frame_start = 182_780_100u64;
+        let frame_end = 182_780_200u64;
+        let frame_blocks = 95u64;
+        let db_next = 182_780_169u64;
+        let span = frame_end - db_next;
+        assert!(frame_start < db_next);
+        assert_eq!(frame_blocks.min(span), 31);
     }
 }

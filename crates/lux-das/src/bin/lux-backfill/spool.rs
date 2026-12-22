@@ -13,7 +13,7 @@ pub use crate::mirror::MirrorState;
 
 const MAGIC: [u8; 4] = *b"LUXS";
 const HEADER_LEN: usize = 4 + 4 + 32;
-const MAX_FRAME_BYTES: usize = 32 << 20;
+const MAX_FRAME_BYTES: usize = 64 << 20;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct SpoolFrame {

@@ -15,7 +15,7 @@ use std::{
 };
 use tokio::time::{sleep, timeout};
 
-const MAX_RETRIES: usize = 6;
+const MAX_RETRIES: usize = 12;
 const POOL_CLIENTS: usize = 12;
 const CHUNK_STALL_TIMEOUT: Duration = Duration::from_secs(20);
 const HEDGE_AFTER: Duration = Duration::from_millis(2500);
